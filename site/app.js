@@ -87,6 +87,45 @@ const pad = n => String(n).padStart(2, '0');
 let feed;
 const feedMeta = () => initial.meta;
 
+function loadFeedPage(meta, n, signal) {
+  if (n === 0) return Promise.resolve(initial.first);
+  return fetch(`data/feed/${n}.json?v=${meta.version}`, { signal }).then(r => {
+    if (!r.ok) throw Error(r.status);
+    return r.json();
+  });
+}
+
+function randomIndex(total, exclude = -1) {
+  if (exclude < 0) return Math.floor(Math.random()*total);
+  const pick = Math.floor(Math.random()*(total-1));
+  return pick >= exclude ? pick+1 : pick;
+}
+
+const shuffle = document.getElementById('random-question');
+shuffle.onclick = async () => {
+  const turn = routing;
+  if (feed?.shuffle) return feed.shuffle();
+  shuffle.disabled = true;
+  try {
+    const meta = await feedMeta();
+    if (turn !== routing) return;
+    if (!meta.total) return toast('Первые ответы скоро появятся');
+    const read = async i => (await loadFeedPage(meta, Math.floor(i/meta.size)))[i % meta.size];
+    const i = randomIndex(meta.total);
+    let q = await read(i);
+    const current = location.hash.replace(/\/v\d+$/, '');
+    if (qHref(q.c, q.id) === current) {
+      if (meta.total === 1) return toast('Пока доступен один вопрос');
+      q = await read(randomIndex(meta.total, i));
+    }
+    if (turn === routing) location.hash = qHref(q.c, q.id);
+  } catch {
+    if (turn === routing) toast('Не удалось загрузить вопрос. Попробуйте ещё раз');
+  } finally {
+    shuffle.disabled = false;
+  }
+};
+
 function story(q, priority) {
   const href = qHref(q.c, q.id);
   return `<div class="artwork landscape"><img alt="" decoding="async" fetchpriority="${priority}" src="${esc(q.art)}"></div>
@@ -151,6 +190,12 @@ async function home(data = null) {
 
   feed = {
     meta,
+    shuffle() {
+      if (total < 2) return toast('Пока доступен один вопрос');
+      gesture = null;
+      clearTimeout(quiet);
+      goTo(randomIndex(total, current), true);
+    },
     get idle() { return current === 0 && root.scrollTop === 0; },
     stop() {
 
@@ -161,12 +206,8 @@ async function home(data = null) {
 
   function page(i) {
     const n = Math.floor(i / size);
-    if (n === 0) return Promise.resolve(initial.first);
     if (!pages.has(n)) {
-      const request = fetch(`data/feed/${n}.json?v=${meta.version}`, { signal }).then(r => {
-        if (!r.ok) throw Error(r.status);
-        return r.json();
-      });
+      const request = loadFeedPage(meta, n, signal);
       pages.set(n, request);
       request.catch(() => pages.delete(n));
     }
@@ -285,9 +326,9 @@ async function home(data = null) {
     paint();
   }
 
-  function goTo(target) {
+  function goTo(target, jump = false) {
     destination = target;
-    const instant = reduced.matches || Math.abs(target-current) > 2;
+    const instant = jump || reduced.matches || Math.abs(target-current) > 2;
     root.scrollTo({top:offsetOf(target), behavior:instant ? 'instant' : 'smooth'});
     clearTimeout(endTimer);
     endTimer = setTimeout(reset, 520);

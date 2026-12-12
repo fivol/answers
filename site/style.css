@@ -622,3 +622,20 @@ main:has(.feed) { touch-action:auto; }
   .intro p { font-size:12px; }
   .stats { margin-top:6px; }
 }
+
+/* Keep shuffle within reach on the feed and in the reader. */
+#random-question { height:42px; padding:0 15px; font-size:14px; }
+#random-question svg { width:20px; height:20px; color:var(--hue-text); }
+#random-question:active svg { transform:scale(.88); }
+@media (max-width:1180px) {
+  #random-question { width:40px; height:40px; padding:0; justify-content:center; flex:none; }
+  #random-question span { display:none; }
+}
+@media (max-width:420px) {
+  .top { column-gap:4px; padding-inline:10px; }
+  #ask-open { padding-inline:12px; }
+  #ask-open svg { display:none; }
+}
+@media (max-width:355px) {
+  .brand-name { display:none; }
+}
