@@ -42,8 +42,11 @@
      "idx": 56,
      "num": "818 тыс. запросов",
      "a": {
-      "partial": true,
-      "ideas": 19
+      "partial": false,
+      "books": 17,
+      "ideas": 19,
+      "quotes": 85,
+      "v": 1
      }
     }
    ]

@@ -18,8 +18,11 @@
      "idx": 57,
      "num": "5,5 тыс. просмотров",
      "a": {
-      "partial": true,
-      "ideas": 19
+      "partial": false,
+      "books": 32,
+      "ideas": 19,
+      "quotes": 128,
+      "v": 1
      }
     }
    ]

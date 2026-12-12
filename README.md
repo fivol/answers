@@ -3,3 +3,39 @@
 [Открыть сайт](https://fivol.github.io/answers/)
 
 Ответы Софии на вопросы о жизни и мире. В каждом ответе можно открыть идеи и прочитать короткие цитаты с указанием авторов и книг.
+
+## Local preview
+
+The repository is self-contained. Python 3.10+ and the standard library are enough.
+
+```sh
+python3 tools/build.py
+python3 -m http.server 8080 --directory dist
+```
+
+Open http://localhost:8080/. The HTML contains the first five questions. The carousel mounts only the focused question and its immediate neighbours. The remaining questions and artwork load on demand. A wheel gesture moves the cards continuously and settles on release. The reader keeps breadcrumbs and desktop source tabs visible.
+
+## Editing and publishing
+
+- Edit the frontend in `site/` and public text in `content/`. Keep answers in `a/`, previews in `partial/` and categories in `c/`. The question order and artwork references live in `order.json`. Changes imported from the authoring workspace replace the public content snapshot.
+- For a fresh catalogue from the local authoring project, run the following from the root of this checkout. Only the local machine needs the private source folder. The workflow never accesses the original library.
+
+```sh
+python3 tools/sync.py ../book-graph/variants/answers
+python3 tools/build.py
+git add -- content
+git diff --cached --stat
+git diff --cached -- content/a content/partial
+git commit -m "Update the public catalogue"
+git push origin main
+```
+
+Review the staged excerpts and attributions before committing. The importer selects only reader-facing fields and shortens long passages to at most 340 characters, marking omissions with ellipses. It never imports entire books, private conversations, credentials or runtime configuration. Counts include citations where they occur across completed answers. Partial answers are labelled separately. The public question form saves drafts in the browser or opens GitHub Issues for explicit public submission.
+
+## Deployment and domains
+
+The Pages workflow validates the catalogue, creates compact JSON and versioned JS/CSS, and deploys only `dist/` on pushes to `main`. See [deployments](https://github.com/fivol/answers/actions/workflows/pages.yml). A failed build leaves the last successful deployment in place.
+
+Configure a custom domain under [Settings → Pages](https://github.com/fivol/answers/settings/pages). Follow the DNS instructions there and enable HTTPS once the certificate is ready. All website assets and data use relative URLs, including on nested hash routes. The default Pages path and a custom hostname use the same build. Favourites and drafts are local to the browser origin.
+
+Golos Text and Literata are distributed with their SIL Open Font License files in `site/fonts/`.
