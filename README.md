@@ -2,7 +2,7 @@
 
 [Открыть сайт](https://fivol.github.io/answers/)
 
-Ответы Софии на вопросы о жизни и мире. В каждом ответе можно открыть идеи и прочитать короткие цитаты с указанием авторов и книг.
+ИИ-агенты сопоставили взгляды авторов сотен книг, чтобы ответить на вечные вопросы. В каждом ответе можно открыть идеи и прочитать короткие цитаты с указанием авторов и книг.
 
 ## Local preview
 
@@ -39,3 +39,5 @@ The Pages workflow validates the catalogue, creates compact JSON and versioned J
 Configure a custom domain under [Settings → Pages](https://github.com/fivol/answers/settings/pages). Follow the DNS instructions there and enable HTTPS once the certificate is ready. All website assets and data use relative URLs, including on nested hash routes. The default Pages path and a custom hostname use the same build. Favourites and drafts are local to the browser origin.
 
 Golos Text and Literata are distributed with their SIL Open Font License files in `site/fonts/`.
+
+The feed uses [wheel-gestures 2.3.0](https://www.npmjs.com/package/wheel-gestures/v/2.3.0) for trackpad inertia. The browser module and its MIT license are bundled in `site/vendor/`.

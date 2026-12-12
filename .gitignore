@@ -54,3 +54,8 @@
 !/content/a/*.json
 !/content/c/*.json
 !/content/feed/*.webp
+
+!/site/vendor/
+/site/vendor/*
+!/site/vendor/wheel-gestures-2.3.0.js
+!/site/vendor/wheel-gestures-LICENSE.txt

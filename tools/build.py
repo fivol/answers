@@ -103,7 +103,7 @@ def publish():
     for i in range(SIZE,len(rows),SIZE):
         write(f'data/feed/{i//SIZE}.json',compact(rows[i:i+SIZE]))
     initial = compact(dict(meta=meta,first=rows[:SIZE])).replace('<',r'\u003c')
-    for path in ['favicon.svg','landscapes/grain.png','fonts/golos-text-LICENSE.txt','fonts/literata-LICENSE.txt']:
+    for path in ['vendor/wheel-gestures-2.3.0.js','vendor/wheel-gestures-LICENSE.txt','favicon.svg','landscapes/grain.png','fonts/golos-text-LICENSE.txt','fonts/literata-LICENSE.txt']:
         asset(SITE,path,path)
     html = (SITE/'index.html').read_text().replace('__INITIAL__',initial).replace('__COVER__',rows[0]['art'])
     for filename in ['app.js','style.css']:

@@ -1,3 +1,4 @@
+import { WheelGestures } from './vendor/wheel-gestures-2.3.0.js';
 // "Ответы": a static reading page. Data is plain JSON next to the page (see build.py), the address is
 // the hash (#/, #/c/<category>, #/q/<category>/<question>, #/saved, #/s/<words>), favourites live in localStorage.
 
@@ -108,7 +109,7 @@ async function home(data = null) {
   pending.clear();
   const { total, size, topics, quotes } = meta;
   if (!total) {
-    view.innerHTML = '<div id="progress" role="status">София готовит первые материалы.</div>';
+    view.innerHTML = '<div id="progress" role="status">Первые ответы скоро появятся.</div>';
     feed = { meta, stop() {} };
     return;
   }
@@ -124,8 +125,10 @@ async function home(data = null) {
       <button aria-label="Следующий вопрос" id="hero-next">${icon('arrow')}</button>
     </div>
     <section class="feed" aria-label="Вопросы">
+      <div class="origin"></div>
       <header class="intro">
-        <h1>София собирает ответы из книг и показывает, на чём они основаны</h1>
+        <h1>Ответы на вечные вопросы</h1>
+        <p>ИИ-агенты сопоставили взгляды авторов сотен книг по философии, психологии и науке. В каждом ответе — цитаты из первоисточников.</p>
         <div class="stats">
           ${stat('book',total,'ответ','ответа','ответов')}
           <a href="#/categories">${stat('grid',topics,'категория','категории','категорий')}</a>
@@ -134,7 +137,7 @@ async function home(data = null) {
       </header>
       <div class="stage"></div>
     </section>`;
-  document.title = 'Ответы — София';
+  document.title = 'Ответы на вечные вопросы';
   const root = view.querySelector('.feed');
   const stage = root.querySelector('.stage');
   const [prev, next] = view.querySelectorAll('.rail button');
@@ -145,14 +148,14 @@ async function home(data = null) {
   const controller = new AbortController();
   const { signal } = controller;
   let current = Math.min(history.state?.slide ?? 0, total-1);
-  let frame;
+
   feed = {
     meta,
-    get idle() { return !drag && position === current; },
+    get idle() { return current === 0 && root.scrollTop === 0; },
     stop() {
-      clearTimeout(wheelEnd);
+
       controller.abort();
-      cancelAnimationFrame(frame);
+
     },
   };
 
@@ -226,7 +229,7 @@ async function home(data = null) {
         dial.querySelector('.digits').append(digit);
         digits.set(at, digit);
         cards.set(at, card);
-        stage.append(card);
+        slots[at].append(card);
         fill(card, at);
       }
       const image = card.querySelector('img');
@@ -239,82 +242,61 @@ async function home(data = null) {
     }
   }
 
-  // Keep the visual position fractional until the gesture ends. A new drag
-  // takes over the running animation at its current position, without a lock.
+  // Empty snap anchors keep the scroll range stable while cards are recycled.
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
   const intro = root.querySelector('.intro');
   const clamp = (x, min, max) => Math.max(min, Math.min(max, x));
-  let position = current, drag = null, touch = null, wheelEnd;
-  function paint(value) {
-    position = value;
-    const opening = clamp(1 - value, 0, 1);
-    stage.style.setProperty('--intro', opening);
-    intro.style.opacity = Math.max(0, 1 - Math.abs(value)*4);
-    intro.style.transform = `translateY(${-100 * (1-opening)}%)`;
+  const slots = Array.from({ length: total }, () => {
+    const slot = document.createElement('div');
+    slot.className = 'slot';
+    stage.append(slot);
+    return slot;
+  });
+  let step, lead, destination, endTimer;
+  const offsetOf = at => at === 0 ? 0 : lead + at*step;
+  function paint() {
+    const y = Math.max(0, root.scrollTop);
+    const value = y <= step+lead ? y/(step+lead) : (y-lead)/step;
+    const nearest = clamp(Math.round(value), 0, total-1);
+    if (nearest !== current) show(nearest);
+    intro.style.opacity = clamp(1 - y/Math.max(1, introHeight), 0, 1);
     for (const [at, card] of cards) {
       const offset = at - value;
-      if (Math.abs(offset) >= 1.9 && card.style.opacity === '0') continue;
       const away = Math.min(1, Math.abs(offset));
-      card.style.transform = `translate3d(0,${offset*97}%,0) scale(${1-away*.18})`;
-      card.style.opacity = clamp(1 - Math.abs(offset)*.54, 0, 1);
+      card.style.transform = `scale(${1-away*.17})`;
+      card.style.opacity = clamp(1-Math.abs(offset)*.53, 0, 1);
       card.style.setProperty('--away', away);
-      // The label and its spread share the exact same fractional position.
       const digit = digits.get(at);
       digit.style.transform = `translate3d(0,${offset*100}%,0) scale(${1-away*.34})`;
-      digit.style.opacity = clamp(1 - Math.abs(offset)*.53, 0, 1);
+      digit.style.opacity = clamp(1-Math.abs(offset)*.53, 0, 1);
     }
   }
 
-  function settle(target) {
-    clearTimeout(wheelEnd);
-    cancelAnimationFrame(frame);
-    drag = null;
-    const start = position;
-    if (target !== current) show(target);
-    const delta = current - start;
-    if (reduced.matches || Math.abs(delta) > 1.5 || Math.abs(delta) < .001) {
-      paint(current);
-      return;
-    }
-    const duration = 180 + Math.min(1, Math.abs(delta)) * 245;
-    const began = performance.now();
-    function tick(now) {
-      const t = clamp((now-began)/duration, 0, 1);
-      paint(current - delta * (1-t)**3);
-      if (t < 1) frame = requestAnimationFrame(tick);
-    }
-    paint(start);
-    frame = requestAnimationFrame(tick);
+  let introHeight;
+  function layout() {
+    const height = stage.getBoundingClientRect().height;
+    step = Math.round(height*.98);
+    const pad = (root.clientHeight - step)/2;
+    introHeight = intro.offsetHeight;
+    lead = Math.max(0, Math.ceil(introHeight - (root.clientHeight-height)/2));
+    stage.style.setProperty('--step', step+'px');
+    stage.style.marginTop = (pad+lead)+'px';
+    root.scrollTop = offsetOf(current);
+    paint();
   }
 
-  function move(step) {
-    settle(clamp(current + step, 0, total-1));
+  function goTo(target) {
+    destination = target;
+    const instant = reduced.matches || Math.abs(target-current) > 2;
+    root.scrollTo({top:offsetOf(target), behavior:instant ? 'instant' : 'smooth'});
+    clearTimeout(endTimer);
+    endTimer = setTimeout(reset, 520);
+    if (instant) paint();
   }
-
-  function pull(pixels, now) {
-    if (!drag) {
-      cancelAnimationFrame(frame);
-      drag = { start: position, length: stage.clientHeight * .97, pixels: 0, last: now, velocity: 0 };
-    }
-    const dt = clamp(now-drag.last, 8, 80);
-    drag.velocity = .4*drag.velocity + .6*pixels/dt;
-    drag.last = now;
-    drag.pixels = clamp(drag.pixels + pixels, -drag.length, drag.length);
-    let offset = drag.pixels/drag.length;
-    if (current + offset < 0 || current + offset > total-1) {
-      offset = .105 * Math.tanh(offset/.15);
-    }
-    // Ease out any unfinished snap as the pointer travels.
-    const carry = (drag.start-current) * (1-Math.abs(offset));
-    paint(current + offset + carry);
-  }
-
-  function release(cancel = false) {
-    if (!drag) return;
-    const { pixels, velocity, length } = drag;
-    const flick = Math.abs(pixels) >= 24 && Math.sign(pixels)*velocity > .48;
-    const advance = !cancel && (Math.abs(pixels) >= Math.min(72, length*.14) || flick);
-    move(advance ? Math.sign(pixels) : 0);
+  function move(amount) {
+    gesture = null;
+    clearTimeout(quiet);
+    goTo(clamp((destination ?? current) + amount, 0, total-1));
   }
   for (const link of document.querySelectorAll('.brand, [data-nav="home"]')) {
     link.addEventListener('click', e => {
@@ -326,61 +308,128 @@ async function home(data = null) {
   prev.onclick = () => move(-1);
   next.onclick = () => move(1);
   root.onclick = e => {
-    if (e.target !== root && e.target !== stage) return;
-    const rect = stage.getBoundingClientRect();
-    if (e.clientX < rect.left || e.clientX > rect.right) return;
-    if (e.clientY < rect.top) move(-1);
-    if (e.clientY > rect.bottom) move(1);
+    const slot = e.target.closest('.slot');
+    if (slot && e.target === slot) move(Math.sign(slots.indexOf(slot)-current));
   };
-  const interactive = () => !document.querySelector('dialog[open], .search.open, [aria-modal=true]');
   addEventListener('keydown', e => {
-    if (!interactive() || e.metaKey || e.ctrlKey || e.altKey || e.target.closest('input, textarea, dialog')) return;
+    if (document.querySelector('dialog[open], .search.open, [aria-modal=true]') || e.metaKey || e.ctrlKey || e.altKey || e.target.closest('input, textarea, dialog')) return;
     const direction = { ArrowDown: 1, PageDown: 1, ArrowUp: -1, PageUp: -1, Home: -total, End: total }[e.key];
     if (direction) {
       e.preventDefault();
-      if (e.repeat) return;
-      move(direction);
+      if (!e.repeat) move(direction);
     }
   }, { signal });
-
-  // The wheel stream includes momentum. Track every delta, then snap once
-  // after the last event. A touch stream has an explicit end instead.
+  const reset = () => {
+    if (!gesture && (destination == null || Math.abs(root.scrollTop-offsetOf(destination)) < 2)) {
+      destination = undefined;
+      root.classList.remove('tracking');
+    }
+  };
+  root.addEventListener('scroll', () => {
+    paint();
+    clearTimeout(endTimer);
+    endTimer = setTimeout(reset, 160);
+  }, { signal, passive:true });
+  root.addEventListener('scrollend', reset, {signal});
+  // Native scrollTop is the single source of truth for the artwork and dial.
+  // WheelGestures distinguishes actual trackpad input from its inertial tail.
+  let gesture, quiet, touch, lastInput = -Infinity;
+  function begin() {
+    clearTimeout(quiet);
+    root.classList.add('tracking');
+    root.scrollTo({top:root.scrollTop, behavior:'instant'});
+    const origin = destination ?? current;
+    destination = undefined;
+    gesture = { origin, start: root.scrollTop, distance: 0 };
+  }
+  function dragBy(dy) {
+    if (!gesture) begin();
+    const g = gesture;
+    const min = offsetOf(Math.max(0,g.origin-1));
+    const max = offsetOf(Math.min(total-1,g.origin+1));
+    const top = clamp(g.start + g.distance + dy, min, max);
+    g.distance = top - g.start;
+    root.scrollTop = top;
+  }
+  const threshold = () => Math.min(42, step*.1);
+  function finish(cancel = false) {
+    clearTimeout(quiet);
+    if (!gesture || signal.aborted) return;
+    const { origin, distance } = gesture;
+    gesture = null;
+    const advance = !cancel && Math.abs(distance) >= threshold();
+    const target = clamp(origin + (advance ? Math.sign(distance) : 0), 0, total-1);
+    goTo(target);
+  }
+  const wheel = WheelGestures({ reverseSign:false, preventWheelAction:false });
+  let coasting = false, previousDelta = 0;
+  wheel.on('wheel', state => {
+    if (signal.aborted || touch != null || state.isEnding) return;
+    const dy = state.axisDelta[1];
+    if (!dy) return;
+    const now = state.event.timeStamp;
+    const paused = now-lastInput > 105;
+    const reversed = dy*previousDelta < 0;
+    const renewed = state.isStart && Math.abs(dy) > Math.max(2, Math.abs(previousDelta)*2);
+    previousDelta = dy;
+    lastInput = now;
+    // A library timeout during a busy frame must not split one swipe.
+    if (paused && gesture) finish();
+    if (coasting && !paused && !reversed && !renewed) return;
+    coasting = false;
+    if (state.isMomentum && !reversed && !paused && gesture &&
+        Math.abs(gesture.distance) >= threshold()) {
+      coasting = true;
+      finish();
+      return;
+    }
+    // A single large wheel packet should still leave room for the snap animation.
+    const limit = step*.28;
+    dragBy(clamp(dy, -limit, limit));
+    clearTimeout(quiet);
+    quiet = setTimeout(finish, 105);
+  });
   addEventListener('wheel', e => {
-    if (touch || !interactive() || e.ctrlKey || !e.deltaY || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
+    if (e.ctrlKey || !e.deltaY || Math.abs(e.deltaX) > Math.abs(e.deltaY) ||
+        document.querySelector('dialog[open], .search.open, [aria-modal=true]')) return;
     e.preventDefault();
-    const unit = e.deltaMode === 1 ? 32 : e.deltaMode === 2 ? stage.clientHeight : 1;
-    pull(e.deltaY * unit, e.timeStamp);
-    clearTimeout(wheelEnd);
-    wheelEnd = setTimeout(release, 110);
-  }, { signal, passive: false });
+    wheel.feedWheel(e);
+  }, {signal, passive:false});
 
+  // Touch has an explicit release, so a reversal before lift cancels the drag.
   root.addEventListener('touchstart', e => {
-    if (drag) release();
-    const point = e.touches[0];
-    touch = e.touches.length === 1 ? { x: point.clientX, y: point.clientY, last: point.clientY } : null;
-  }, { passive: true });
+    if (gesture) finish(true);
+    touch = e.touches.length === 1 ? e.touches[0].clientY : null;
+  }, {signal, passive:true});
   root.addEventListener('touchmove', e => {
-    if (!touch || e.touches.length !== 1) return;
-    const point = e.touches[0];
-    if (!drag && Math.abs(point.clientY-touch.y) < Math.abs(point.clientX-touch.x)) return;
+    if (touch == null || e.touches.length !== 1) return;
+    const y = e.touches[0].clientY;
     if (e.cancelable) e.preventDefault();
-    pull(touch.last-point.clientY, e.timeStamp);
-    touch.last = point.clientY;
-  }, { passive: false });
-  function endTouch(e) {
-    if (touch) release(e.type === 'touchcancel');
+    dragBy(touch-y);
+    touch = y;
+  }, {signal, passive:false});
+  function end(e) {
+    if (touch != null) finish(e.type === 'touchcancel');
     touch = null;
   }
-  root.addEventListener('touchend', endTouch);
-  root.addEventListener('touchcancel', endTouch);
+  root.addEventListener('touchend',end,{signal});
+  root.addEventListener('touchcancel',end,{signal});
+  signal.addEventListener('abort', () => { clearTimeout(quiet); wheel.disconnect(); });
   show(current);
-  paint(current);
+  layout();
+  const resize = new ResizeObserver(layout);
+  resize.observe(root);
+  resize.observe(intro);
+  signal.addEventListener('abort', () => {
+    clearTimeout(endTimer);
+    resize.disconnect();
+  });
 }
 
 async function categoriesView() {
   const data = await index();
   view.innerHTML = `<div class="cat-head"><h1>Категории</h1>
-    <p>София ищет ответы в книгах, сопоставляет взгляды авторов и показывает цитаты из источников.</p></div>
+    <p>Выберите тему, чтобы увидеть вопросы, ответы и цитаты из книг.</p></div>
       <ul class="cats">${data.categories.map((c) => `<li class="cat"><span class="cat-n">${c.n}</span><a class="cat-name" href="#/c/${c.n}">${esc(c.title)}</a><span class="cat-count">${c.count}</span><span class="cat-top">${esc(c.top[0]?.q ?? '')}</span></li>`).join('')}</ul>
     </section>`;
   document.title = 'Категории — Ответы';
@@ -457,7 +506,7 @@ async function questionView(n, id, version) {
           <span>Версия ${a.v} · ${esc(a.asked.date.split('-').reverse().join('.'))}</span>${icon('down')}
         </button>
         <div id="versions" role="menu" aria-label="Версия ответа" hidden>
-          ${[...latest.versions].reverse().map(x => `<button role="menuitemradio" aria-checked="${x.v === a.v}" data-version="${x.v}">
+          ${[...latest.versions].reverse().map(x => `<button role="menuitemradio" tabindex="-1" aria-checked="${x.v === a.v}" data-version="${x.v}">
             <span>Версия ${x.v}<small>${stamp(x)}</small></span>${x.v === a.v ? icon('check') : ''}
           </button>`).join('')}
         </div></div>`
@@ -511,10 +560,14 @@ async function questionView(n, id, version) {
       (menu.querySelector('[aria-checked="true"]') ?? choices[0]).focus({preventScroll:true});
     };
     pick.onclick = () => menu.hidden ? open() : close();
-    pick.parentElement.onfocusout = e => {
-      if (e.relatedTarget && !pick.parentElement.contains(e.relatedTarget)) close();
-    };
+    // WebKit can move focus to main between pointerdown and click.
+    // Close on explicit outside presses or Tab, never on this transient blur.
     pick.parentElement.onkeydown = e => {
+      if (e.key === 'Tab' && !menu.hidden) {
+        close();
+        pick.focus({preventScroll:true});
+        return;
+      }
       if (!['ArrowDown','ArrowUp','Escape','Home','End'].includes(e.key)) return;
       e.preventDefault();
       if (e.key === 'Escape') {
