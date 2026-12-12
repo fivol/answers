@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Ответы — София</title>
+<meta name="description" content="Вопросы о жизни, человеке и мире. Ответы Софии по книгам с идеями, короткими цитатами и ссылками на источники.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="preload" href="fonts/literata-cyrillic-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/golos-text-cyrillic-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="__COVER__" as="image" fetchpriority="high">
+<link rel="modulepreload" href="app.js">
+<link rel="icon" type="image/svg+xml" href="favicon.svg">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<svg hidden>
+  <symbol id="i-quote" viewBox="0 0 24 24"><path d="M3 5h7v7q0 6-7 7l4-7H3zM14 5h7v7q0 6-7 7l4-7h-4z"/></symbol>
+  <symbol id="i-grid" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></symbol>
+  <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M3 12h18m-7-7 7 7-7 7"/></symbol>
+  <symbol id="i-book" viewBox="0 0 24 24"><path d="M12 6Q8 3 2 4v15q6-1 10 2 4-3 10-2V4q-6-1-10 2v15"/></symbol>
+  <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="5"/><path d="M12 1v3m0 16v3M1 12h3m16 0h3M4 4l2 2m12 12 2 2M4 20l2-2M18 6l2-2"/></symbol>
+  <symbol id="i-star" viewBox="0 0 24 24"><path d="m12 3.6 2.6 5.4 5.9.8-4.3 4.1 1 5.9L12 17l-5.2 2.8 1-5.9-4.3-4.1 5.9-.8z"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></symbol>
+  <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
+  <symbol id="i-left" viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></symbol>
+  <symbol id="i-right" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+  <symbol id="i-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+  <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3A4 4 0 0 0 11 18.7l1-1"/></symbol>
+  <symbol id="i-shuffle" viewBox="0 0 24 24"><path d="M4 7h3.5c5 0 5 10 10 10H20m-3-3 3 3-3 3M4 17h3.5c1.6 0 2.7-1 3.6-2.4M20 7h-2.5c-1.600 0-2.7 1-3.6 2.4M17 4l3 3-3 3"/></symbol>
+  <symbol id="i-pen" viewBox="0 0 24 24"><path d="M12 20h8M5 16l-1 4 4-1L19 8l-3-3z"/></symbol>
+</svg>
+<header class="top">
+  <a class="brand" href="#/"><img src="favicon.svg" width="38" height="36" alt=""><span class="brand-name">Ответы</span></a>
+  <nav class="top-nav" aria-label="Разделы">
+    <a href="#/" data-nav="home">Лента</a>
+    <a href="#/categories" data-nav="categories"><svg><use href="#i-grid"/></svg>Категории</a>
+    <a href="#/saved" data-nav="saved"><svg><use href="#i-star"/></svg>Избранное<span class="count" id="saved-count" hidden></span></a>
+  </nav>
+  <form class="search" id="search" role="search">
+    <button type="button" class="icon-btn" id="search-toggle" aria-label="Поиск по вопросам" title="Поиск по вопросам"><svg><use href="#i-search"/></svg></button>
+    <input id="search-input" type="search" tabindex="-1" placeholder="Найти вопрос…" autocomplete="off" aria-label="Найти вопрос">
+  </form>
+  <button class="btn primary" id="ask-open"><svg><use href="#i-pen"/></svg><span>Задать вопрос</span></button>
+</header>
+<main id="view" tabindex="-1"></main>
+<footer class="foot">
+  <p>Ответы собраны Софией по книгам одной личной библиотеки: она показывает, что говорят авторы, а не истину в последней инстанции. Тексты книг здесь недоступны — только короткие выдержки. Многоточие обозначает сокращение цитаты.</p>
+</footer>
+<dialog id="ask" class="dialog" aria-labelledby="ask-title">
+  <form method="dialog" id="ask-form">
+    <header><h2 id="ask-title">Задать вопрос</h2><button type="button" class="icon-btn" data-close aria-label="Закрыть"><svg><use href="#i-close"/></svg></button></header>
+    <p class="hint">Сохраните вопрос в этом браузере или откройте GitHub, чтобы предложить его автору. После подтверждения на GitHub вопрос станет публичным. Не указывайте личные данные.</p>
+    <label class="field"><span>Ваш вопрос</span><textarea id="ask-text" rows="4" maxlength="600" required placeholder="Например: как понять, чего я хочу на самом деле?"></textarea></label>
+    <p class="status" id="ask-status" role="status"></p>
+    <footer><button type="submit" class="btn">Сохранить у себя</button><button type="submit" class="btn primary" id="ask-send">Открыть GitHub</button></footer>
+  </form>
+</dialog>
+<div class="toast" id="toast" role="status" hidden></div>
+<script type="application/json" id="initial">__INITIAL__</script>
+<script type="module" src="app.js"></script>
+</body>
+</html>

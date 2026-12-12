@@ -1,0 +1,624 @@
+// "Ответы": a static reading page. Data is plain JSON next to the page (see build.py), the address is
+// the hash (#/, #/c/<category>, #/q/<category>/<question>, #/saved, #/s/<words>), favourites live in localStorage.
+
+const view = document.getElementById('view');
+
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+const icon = (id) => `<svg aria-hidden="true"><use href="#i-${id}"/></svg>`;
+const form = (n, one, few, many) => n % 10 === 1 && n % 100 !== 11 ? one : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 12 || n % 100 > 14) ? few : many;
+const plural = (n, ...forms) => `${n} ${form(n, ...forms)}`;
+const qHref = (c, id) => `#/q/${c}/${id}`;
+
+// ---------- data ----------
+const cache = new Map();
+const load = (path) => cache.get(path) ?? cache.set(path, fetch(`data/${path}.json`).then((r) => (r.ok ? r.json() : Promise.reject(new Error(path))))).get(path);
+const index = () => load('index');
+const category = (n) => load(`c/${n}`);
+const allQuestions = () => load('search');
+const initial = JSON.parse(document.getElementById('initial').textContent);
+
+// ---------- favourites ----------
+const store = {
+  read: (key, empty) => { try { return JSON.parse(localStorage.getItem(key)) ?? empty; } catch { return empty; } },
+  write: (key, value) => { try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* storage is full or off: the star just does not stick */ } },
+};
+const saved = store.read('bq:saved', {});
+for (const kind of ['q', 'idea', 'quote']) saved[kind] ??= {};
+const isSaved = (kind, key) => key in saved[kind];
+function toggleSaved(kind, key, item) {
+  if (isSaved(kind, key)) delete saved[kind][key];
+  else saved[kind][key] = { ...item, at: Date.now() };
+  store.write('bq:saved', saved);
+  countSaved();
+  return isSaved(kind, key);
+}
+const savedTotal = () => Object.values(saved).reduce((n, group) => n + Object.keys(group).length, 0);
+function countSaved() {
+  const el = document.getElementById('saved-count');
+  el.textContent = savedTotal();
+  el.hidden = !savedTotal();
+}
+const pending = new Map(); // what a star keeps, by its key: filled while a view is drawn
+const star = (kind, key, item, label) => {
+  pending.set(`${kind}|${key}`, item);
+  return `<button class="star${isSaved(kind, key) ? ' on' : ''}" data-star="${kind}|${esc(key)}" aria-pressed="${isSaved(kind, key)}" aria-label="${esc(label)}" title="${esc(label)}">${icon('star')}</button>`;
+};
+
+// ---------- small pieces ----------
+const toast = (text) => {
+  const el = document.getElementById('toast');
+  el.textContent = text;
+  el.hidden = false;
+  clearTimeout(toast.timer);
+  toast.timer = setTimeout(() => (el.hidden = true), 2200);
+};
+const skeleton = () => `<span class="sk big"></span>${'<span class="sk"></span>'.repeat(7)}`;
+const pop = (q) => (!q.idx ? '' : `<span class="pop" title="Индекс популярности ${q.idx} из 100${q.num ? ` · ${esc(q.num)}` : ''}"><span class="pop-bar"><b style="width:${q.idx}%"></b></span>${q.num ? `<span class="pop-fig">${esc(q.num)}</span>` : ''}</span>`);
+function badge(a) {
+  const phase = { running: 'в работе', stopped: 'приостановлено', error: 'на доработке' }[a.status];
+  const label = a.partial ? 'Частично · ' + (phase || 'на проверке') : phase ? 'Есть ответ · обновление ' + phase : 'Готово';
+  return `<span class="badge${a.partial ? ' partial' : ''}">${label}</span>`;
+}
+const row = (q, c) => `<li class="q${q.a ? ' has' : ''}"><a class="q-text" href="${qHref(c, q.id)}">${esc(q.q)}</a>
+  <span class="q-meta">${badge(q.a)}${pop(q)}</span>${star('q', q.id, { q: q.q, c }, 'Сохранить вопрос')}</li>`;
+const crumbs = (parts) => `<nav class="crumbs" aria-label="Где вы">${parts.map((p) => (p.href ? `<a href="${p.href}">${esc(p.title)}</a>` : `<span>${esc(p.title)}</span>`)).join(icon('right'))}</nav>`;
+
+// The text of an answer: paragraphs, "## " subheadings, lists, tables, **bold**, and [[n]] — the idea a statement stands on.
+function inline(text) {
+  return esc(text).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/(^|[\s(«])\*(?!\s)(.+?)\*(?=[\s).,;:!?»]|$)/g, '$1<i>$2</i>')
+    .replace(/\s*\[\[(\d+)\]\]/g, '<button class="ref" data-ref="$1" aria-label="Идея $1, на которой это стоит">$1</button>');
+}
+function rich(text) {
+  return String(text ?? '').replace(/^(#{2,3} .*)$/gm, '\n$1\n').split(/\n\s*\n/).map((block) => block.trim()).filter(Boolean).map((block) => {
+    const lines = block.split('\n');
+    if (/^#{2,3} /.test(block)) return `<h2>${inline(block.replace(/^#{2,3} /, ''))}</h2>`;
+    if (lines.every((l) => /^\s*\|/.test(l)) && lines.length > 1) {
+      const cells = (l) => l.trim().replace(/^\||\|$/g, '').split('|').map((c) => c.trim());
+      const body = lines.filter((l) => !/^\s*\|[\s:|-]+\|?\s*$/.test(l));
+      return `<table><thead><tr>${cells(body[0]).map((c) => `<th>${inline(c)}</th>`).join('')}</tr></thead><tbody>${body.slice(1).map((l) => `<tr>${cells(l).map((c) => `<td>${inline(c)}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
+    }
+    if (lines.every((l) => /^\s*[-•—]\s/.test(l))) return `<ul>${lines.map((l) => `<li>${inline(l.replace(/^\s*[-•—]\s/, ''))}</li>`).join('')}</ul>`;
+    if (lines.every((l) => /^\s*\d+[.)]\s/.test(l))) return `<ol>${lines.map((l) => `<li>${inline(l.replace(/^\s*\d+[.)]\s/, ''))}</li>`).join('')}</ol>`;
+    return `<p>${inline(lines.join(' '))}</p>`;
+  }).join('');
+}
+const cite = (q) => `<cite>${[esc(q.author), q.book && `<i>${esc(q.book)}</i>`, esc(q.chapter)].filter(Boolean).join(', ')}</cite>`;
+
+// ---------- home ----------
+
+const number = n => n.toLocaleString('ru-RU');
+const pad = n => String(n).padStart(2, '0');
+let feed;
+const feedMeta = () => initial.meta;
+
+function story(q) {
+  const href = qHref(q.c, q.id);
+  return `<div class="artwork landscape"><img alt="" src="${esc(q.art)}"></div>
+    <div class="story-body">
+      <a class="topic" href="#/c/${q.c}"><small>Категория</small><span>${esc(q.topic)} ${icon('right')}</span></a>
+      <h2 class="${q.q.length > 39 ? 'long' : q.q.length > 23 ? 'medium' : ''}"><a href="${href}">${esc(q.q)}</a></h2>
+      <div class="story-actions">
+        <a class="btn primary" href="${href}">${q.partial ? 'Читать фрагмент' : 'Читать ответ'} ${icon('arrow')}</a>
+        ${star('q', q.id, { q: q.q, c: q.c }, 'Сохранить вопрос')}
+      </div>
+      <div class="sources">${icon('book')}${q.partial ? 'Частичный ответ' : plural(q.books, 'книга', 'книги', 'книг')} · ${plural(q.ideas, 'идея', 'идеи', 'идей')}</div>
+    </div>`;
+}
+
+async function home(data = null) {
+  const turn = routing;
+  const meta = data ?? await feedMeta();
+  if (turn !== routing) return;
+  feed?.stop();
+  pending.clear();
+  const { total, size, ready, topics, quotes } = meta;
+  if (!total) {
+    view.innerHTML = '<div id="progress" role="status">София готовит первые материалы.</div>';
+    feed = { meta, stop() {} };
+    return;
+  }
+  const stat = (name, value, ...forms) => `<span>${icon(name)}<b>${number(value)}</b> ${form(value, ...forms)}</span>`;
+  view.innerHTML = `
+    <div class="rail" role="group" aria-label="Листать вопросы">
+      <button aria-label="Предыдущий вопрос">${icon('arrow')}</button>
+      <div class="dial"><span></span><output></output><span></span></div>
+      <button aria-label="Следующий вопрос" id="hero-next">${icon('arrow')}</button>
+    </div>
+    <section class="feed" aria-label="Вопросы">
+      <header class="intro">
+        <h1>София собирает ответы из книг и показывает, на чём они основаны</h1>
+        <div class="stats">
+          ${stat('book',ready,'ответ','ответа','ответов')}
+          <a href="#/categories">${stat('grid',topics,'категория','категории','категорий')}</a>
+          ${stat('quote',quotes,'цитата','цитаты','цитат')}
+        </div>
+      </header>
+      <div class="stage"></div>
+    </section>`;
+  document.title = 'Ответы — София';
+  const root = view.querySelector('.feed');
+  const stage = root.querySelector('.stage');
+  const [prev, next] = view.querySelectorAll('.rail button');
+  const dial = view.querySelector('.dial');
+  const cards = new Map(), pages = new Map();
+  const controller = new AbortController();
+  const { signal } = controller;
+  let current = Math.min(history.state?.slide ?? 0, total-1);
+  let frame;
+  feed = {
+    meta,
+    stop() {
+      controller.abort();
+      cancelAnimationFrame(frame);
+    },
+  };
+
+  function page(i) {
+    const n = Math.floor(i / size);
+    if (n === 0) return Promise.resolve(initial.first);
+    if (!pages.has(n)) {
+      const request = fetch(`data/feed/${n}.json?v=${meta.version}`, { signal }).then(r => {
+        if (!r.ok) throw Error(r.status);
+        return r.json();
+      });
+      pages.set(n, request);
+      request.catch(() => pages.delete(n));
+    }
+    return pages.get(n);
+  }
+
+  async function fill(card, i) {
+    card.innerHTML = skeleton();
+    try {
+      const q = (await page(i))[i % size];
+      if (!card.isConnected || signal.aborted) return;
+      card.style.setProperty('--sky', q.paper);
+      card.style.setProperty('--tone', q.ink);
+      card.innerHTML = story(q);
+    } catch {
+      if (signal.aborted) return;
+      card.innerHTML = '<button class="btn">Загрузить ещё раз</button>';
+      card.firstChild.onclick = () => fill(card, i);
+    }
+  }
+
+  function show(i) {
+    const direction = Math.sign(i - current);
+    if (direction && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      dial.animate([{transform: `translateY(${direction * 11}px)`, opacity: .4}, {transform: 'none', opacity: 1}], {duration: 300});
+    }
+    current = i;
+    history.replaceState({ ...history.state, slide: i }, '');
+    root.classList.toggle('opening', i === 0);
+    root.querySelector('.intro').inert = i !== 0;
+    prev.disabled = i === 0;
+    next.disabled = i === total-1;
+    dial.firstElementChild.textContent = i ? pad(i) : '';
+    dial.lastElementChild.textContent = i+1 < total ? pad(i+2) : '';
+    dial.querySelector('output').innerHTML = `<b>${pad(i+1)}</b> <small>из ${number(total)}</small>`;
+    // Mount only the focused spread and its immediate neighbours.
+    for (const [at, card] of cards) {
+      if (Math.abs(at-i) <= 1) continue;
+      const key = card.querySelector('[data-star]')?.dataset.star;
+      if (key) pending.delete(key);
+      card.remove();
+      cards.delete(at);
+    }
+    for (const n of pages.keys()) if (Math.abs(n-Math.floor(i/size)) > 1) pages.delete(n);
+    for (let at = Math.max(0,i-1); at <= Math.min(total-1,i+1); at++) {
+      let card = cards.get(at);
+      if (!card) {
+        card = document.createElement('article');
+        card.className = 'story';
+        card.dataset.index = at;
+        cards.set(at, card);
+        stage.append(card);
+        fill(card, at);
+      }
+      card.dataset.slot = at-i;
+      card.toggleAttribute('inert', at !== i);
+    }
+  }
+
+  function move(step) {
+    const target = Math.max(0, Math.min(total-1, current+step));
+    if (target === current) return;
+    show(target);
+
+  }
+  for (const link of document.querySelectorAll('.brand, [data-nav="home"]')) {
+    link.addEventListener('click', e => {
+      if (e.metaKey || e.ctrlKey || e.shiftKey) return;
+      e.preventDefault();
+      move(-total);
+    }, { signal });
+  }
+  prev.onclick = () => move(-1);
+  next.onclick = () => move(1);
+  root.onclick = e => {
+    if (e.target !== root && e.target !== stage) return;
+    const rect = stage.getBoundingClientRect();
+    if (e.clientX < rect.left || e.clientX > rect.right) return;
+    if (e.clientY < rect.top) move(-1);
+    if (e.clientY > rect.bottom) move(1);
+  };
+  const interactive = () => !document.querySelector('dialog[open], .search.open, [aria-modal=true]');
+  addEventListener('keydown', e => {
+    if (!interactive() || e.metaKey || e.ctrlKey || e.altKey || e.target.closest('input, textarea, dialog')) return;
+    const direction = { ArrowDown: 1, PageDown: 1, ArrowUp: -1, PageUp: -1, Home: -total, End: total }[e.key];
+    if (direction) {
+      e.preventDefault();
+      move(direction);
+    }
+  }, { signal });
+
+  // A trackpad can send several peaks and even reverse sign during a single
+  // flick. Only silence ends a wheel gesture, never acceleration or a bounce.
+  let touch, lastWheel = -Infinity, distance = 0, consumed = false;
+  let suppressClickUntil = 0;
+  addEventListener('wheel', e => {
+    if (!interactive() || e.ctrlKey || !e.deltaY) return;
+    if (Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
+    e.preventDefault();
+    if (e.timeStamp - lastWheel > 210) {
+      consumed = false;
+      distance = 0;
+    }
+    lastWheel = e.timeStamp;
+    if (consumed || touch || performance.now() < suppressClickUntil) return;
+    distance += e.deltaY * (e.deltaMode ? 30 : 1);
+    if (Math.abs(distance) < 18) return;
+    consumed = true;
+    move(Math.sign(distance));
+  }, { signal, passive: false });
+
+  root.addEventListener('click', e => {
+    if (e.detail && performance.now() < suppressClickUntil) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+  }, true);
+  root.addEventListener('touchstart', e => {
+    touch = e.touches.length === 1 ? { x:e.touches[0].clientX, y:e.touches[0].clientY } : null;
+  }, { passive: true });
+  root.addEventListener('touchmove', e => {
+    if (!touch || e.touches.length !== 1) { touch = null; return; }
+    const dy = e.touches[0].clientY - touch.y;
+    if (Math.abs(dy) < Math.abs(e.touches[0].clientX-touch.x)) return;
+    if (e.cancelable) e.preventDefault();
+    touch.dy = dy;
+    stage.style.setProperty('--drag', Math.max(-100, Math.min(100, dy*.55))+'px');
+    stage.classList.add('dragging');
+  }, { passive:false });
+  function release(e) {
+    stage.classList.remove('dragging');
+    stage.style.removeProperty('--drag');
+    if (e.type === 'touchend' && Math.abs(touch?.dy) > 40) {
+      suppressClickUntil = performance.now() + 350;
+      move(-Math.sign(touch.dy));
+    }
+    touch = null;
+  }
+  root.addEventListener('touchend', release);
+  root.addEventListener('touchcancel', release);
+  show(current);
+  frame = requestAnimationFrame(() => root.classList.add('live'));
+}
+
+async function categoriesView() {
+  const data = await index();
+  view.innerHTML = `<div class="cat-head"><h1>Категории</h1>
+    <p>София ищет ответы в книгах, сопоставляет взгляды авторов и показывает цитаты из источников.</p></div>
+      <ul class="cats">${data.categories.map((c) => `<li class="cat"><span class="cat-n">${c.n}</span><a class="cat-name" href="#/c/${c.n}">${esc(c.title)}</a><span class="cat-count">${c.count}</span><span class="cat-top">${esc(c.top[0]?.q ?? '')}</span></li>`).join('')}</ul>
+    </section>`;
+  document.title = 'Категории — Ответы';
+}
+
+// ---------- category ----------
+const catState = new Map(); // per category: { section, only }
+async function categoryView(n) {
+  const cat = await category(n);
+  const state = catState.get(n) ?? catState.set(n, { section: -1, only: false, shown: 60 }).get(n);
+  if (!cat.sections.length) return notFound();
+  if (state.section >= cat.sections.length) state.section = -1;
+  const keep = (q) => !state.only || !q.a.partial;
+  const answered = cat.sections.reduce((sum, s) => sum + s.questions.filter((q) => !q.a.partial).length, 0);
+  const total = cat.sections.reduce((sum, s) => sum + s.questions.length, 0);
+  let list;
+  if (state.section < 0) {
+    list = cat.sections.map((s, i) => {
+      const qs = s.questions.filter(keep);
+      return qs.length ? `<h2 class="sec-title">${esc(s.title)}</h2><ul class="qlist">${qs.slice(0, 6).map((q) => row(q, n)).join('')}</ul>
+        ${qs.length > 6 ? `<button class="btn small more" data-section="${i}">Все ${plural(qs.length, 'вопрос', 'вопроса', 'вопросов')} подтемы</button>` : ''}` : '';
+    }).join('');
+  } else {
+    const qs = cat.sections[state.section].questions.filter(keep);
+    list = `<ul class="qlist">${qs.slice(0, state.shown).map((q) => row(q, n)).join('')}</ul>${qs.length > state.shown ? `<button class="btn small more" id="show-more">Показать ещё ${Math.min(60, qs.length - state.shown)}</button>` : ''}`;
+  }
+  view.innerHTML = `${crumbs([{ title: 'Категории', href: '#/categories' }, { title: cat.title }])}
+    <header class="cat-head"><h1>${esc(cat.title)}</h1><p>${plural(total, 'вопрос', 'вопроса', 'вопросов')} о том, что люди называют так: ${esc(cat.tags)}.</p></header>
+    <div class="tools"><button class="chip${state.section < 0 ? ' on' : ''}" data-section="-1">Все подтемы<i>${total}</i></button>
+      ${cat.sections.map((s, i) => `<button class="chip${state.section === i ? ' on' : ''}" data-section="${i}">${esc(s.title)}<i>${s.questions.length}</i></button>`).join('')}
+      ${answered < total && answered ? `<label class="switch"><input type="checkbox" id="only"${state.only ? ' checked' : ''}>Только готовые<span>${answered}</span></label>` : ''}</div>
+    ${list || `<div class="empty"><h2>Ответов здесь пока нет</h2><p>Каталог наполняется постепенно. Снимите «Только готовые», чтобы увидеть частичные ответы.</p></div>`}`;
+  view.querySelectorAll('[data-section]').forEach((b) => (b.onclick = () => { state.section = Number(b.dataset.section); state.shown = 60; categoryView(n); if (b.classList.contains('more')) document.querySelector('.tools').scrollIntoView({ block: 'start', behavior: 'instant' }); }));
+  if (view.querySelector('#only')) view.querySelector('#only').onchange = (e) => { state.only = e.target.checked; categoryView(n); };
+  const more = view.querySelector('#show-more');
+  if (more) more.onclick = () => { state.shown += 60; categoryView(n); };
+  document.title = `${cat.title} — Ответы`;
+}
+
+// ---------- question ----------
+let around = { prev: null, next: null };
+async function questionView(n, id, version) {
+  const turn = routing;
+  const [cat] = await Promise.all([category(n), allQuestions()]);
+  if (turn !== routing) return;
+  const flat = cat.sections.flatMap((s) => s.questions.map((q) => ({ ...q, section: s.title })));
+  const at = flat.findIndex((q) => q.id === id);
+  if (at < 0) return notFound();
+  const q = flat[at];
+  around = { prev: flat[at - 1] ? qHref(n, flat[at - 1].id) : null, next: flat[at + 1] ? qHref(n, flat[at + 1].id) : null };
+  const trail = crumbs([{ title: 'Категории', href: '#/categories' }, { title: cat.title, href: `#/c/${n}` }, { title: q.section }]);
+  const head = (facts) => `<header class="qa-head"><h1>${esc(q.q)}</h1><div class="qa-facts">${facts}
+      <span class="qa-actions">${star('q', q.id, { q: q.q, c: n }, 'Сохранить вопрос')}<button class="icon-btn" id="copy-link" aria-label="Скопировать ссылку" title="Скопировать ссылку">${icon('link')}</button></span></div></header>`;
+  const pager = flat.length < 2 ? '' : `<section class="around"><h2>Рядом в этой категории</h2><div class="pager">
+      ${flat[at - 1] ? `<a href="${around.prev}"><small>← Предыдущий</small><span>${esc(flat[at - 1].q)}</span></a>` : '<span></span>'}
+      ${flat[at + 1] ? `<a class="r" href="${around.next}"><small>Следующий →</small><span>${esc(flat[at + 1].q)}</span></a>` : ''}</div></section>`;
+  document.title = `${q.q} — Ответы`;
+  if (q.a.partial) {
+    const draft = await load(`partial/${id}`);
+    if (turn !== routing) return;
+    view.innerHTML = `${trail}<div class="qa-main">${head(badge(q.a))}
+      <p class="note">Итоговый текст ещё не готов. Здесь собраны предварительные выводы и отрывки из книг. При редактуре они могут измениться.</p>
+      <section class="preview">${draft.ideas.map(idea => `<details><summary>${esc(idea.title)}</summary><p>${esc(idea.text)}</p>
+      ${idea.quotes.map(x => `<blockquote class="quote"><p>${esc(x.text)}</p>${cite(x)}</blockquote>`).join('')}</details>`).join('')}</section>${pager}</div>`;
+    return wire();
+  }
+  if (!view.querySelector(".qa")) view.innerHTML = `${trail}<div class="qa"><div class="qa-main">${head('')}${skeleton()}</div></div>`;
+  const latest = await load(`a/${id}`);
+  const a = version && version !== latest.v ? await load(`a/${id}.v${version}`) : latest;
+  const keyOf = text => text.toLowerCase().replaceAll('ё', 'е').replace(/[^a-zа-я0-9]/g, '');
+  const related = new Set(a.next.map(keyOf));
+  const links = (await allQuestions()).filter(x => x.id !== id && related.has(keyOf(x.q)));
+  if (turn !== routing) return;
+  // The same passage can support several ideas. Only list it once under its book.
+  const passages = new Map();
+  for (const idea of a.ideas) idea.quotes.forEach((x, k) => {
+    const source = JSON.stringify([x.book, x.author, x.chapter, x.text]);
+    if (!passages.has(source)) passages.set(source, { ...x, key: `${id}:i${idea.n}:q${k}` });
+  });
+  const quotes = passages.size;
+  // An answer may have been written more than once (another depth, a newer model): the latest is shown, the rest can be opened.
+  const stamp = (x) => [esc(x.depth), esc(x.date.split('-').reverse().join('.'))].filter(Boolean).join(' · ');
+  const versions = latest.versions.length > 1
+    ? `<label class="ver">Версия <select id="version" aria-label="Версия ответа">${latest.versions.map(x => `<option value="${x.v}"${x.v === a.v ? ' selected' : ''}>${x.v} — ${stamp(x)}</option>`).join('')}</select></label>`
+    : `<span class="ver">Версия ${a.v} · ${stamp(a.asked)}</span>`;
+  const facts = `${badge(q.a)}<span>Ответ собран по ${plural(a.books.length, 'книге', 'книгам', 'книгам')}: ${plural(a.ideas.length, 'идея', 'идеи', 'идей')}, ${plural(quotes, 'цитата', 'цитаты', 'цитат')}</span>${versions}${pop(q)}`;
+  const ideaHtml = (idea) => {
+    const authors = new Map();
+    for (const quote of idea.quotes) {
+      for (const name of (quote.author || '').split(/,\s*/).filter(Boolean)) {
+        const key = name.toLowerCase().replaceAll('ё', 'е').trim().split(/\s+/).sort().join(' ');
+        if (!authors.has(key)) authors.set(key, name);
+      }
+    }
+    const by = [...authors.values()].join(', ');
+    return `<article class="idea" id="idea-${idea.n}" data-idea="${idea.n}">
+      <button class="idea-head" aria-expanded="false"><span class="idea-n">${idea.n}</span><span><span class="idea-title">${esc(idea.title)}</span><span class="idea-sub">${esc(idea.text.replace(/\[\[\d+\]\]/g, ''))}</span>${by ? `<span class="idea-by">${esc(by)}</span>` : ''}</span>${icon('down')}</button>
+      <div class="idea-body" hidden>${idea.text ? `<div class="idea-text">${rich(idea.text)}</div>` : ''}
+        ${idea.quotes.map((x, k) => `<blockquote class="quote"><p>${esc(x.text)}</p>${cite(x)}${star('quote', `${id}:i${idea.n}:q${k}`, { ...x, q: q.q, qid: id, c: n }, 'Сохранить цитату')}</blockquote>`).join('')}
+        <div class="idea-bar">${star('idea', `${id}:i${idea.n}`, { title: idea.title, text: idea.text.replace(/\[\[\d+\]\]/g, ''), quotes: idea.quotes, q: q.q, qid: id, c: n }, 'Сохранить идею целиком')}<span>Сохранить идею целиком</span></div></div></article>`;
+  };
+  const bookHtml = (b, i) => {
+    const own = [...passages.values()].filter((x) => x.book === b.title && x.author === b.author);
+    return `<article class="book" data-book="${i}"><button class="book-head" aria-expanded="false"><span><span class="book-title">${esc(b.title)}</span><span class="book-author">${esc(b.author)}</span></span><span class="book-n">${plural(own.length, 'цитата', 'цитаты', 'цитат')}</span>${icon('down')}</button>
+      <div class="book-quotes" hidden>${own.map((x) => `<blockquote class="quote"><p>${esc(x.text)}</p><cite>${esc(x.chapter)}</cite>${star('quote', x.key, { text: x.text, author: x.author, book: x.book, chapter: x.chapter, q: q.q, qid: id, c: n }, 'Сохранить цитату')}</blockquote>`).join('')}</div></article>`;
+  };
+  view.innerHTML = `${trail}<div class="qa"><div class="qa-main">${head(facts)}
+      <div class="answer">${a.title ? `<p class="lead">${inline(a.title)}</p>` : ''}${rich(a.text)}</div>
+      ${links.length ? `<section class="next"><h2>Что почитать дальше</h2><ul class="qlist">${links.map(x => row(x, x.c)).join('')}</ul></section>` : ''}
+      ${pager}</div>
+    <aside class="margin" aria-label="На чём стоит ответ"><div class="tabs" role="tablist">
+        <button class="tab on" role="tab" data-tab="ideas">Идеи<i>${a.ideas.length}</i></button><button class="tab" role="tab" data-tab="books">Книги<i>${a.books.length}</i></button></div>
+      <div class="pane" id="pane-ideas">${a.ideas.map(ideaHtml).join('')}</div>
+      <div class="pane" id="pane-books" hidden>${a.books.map(bookHtml).join('')}</div></aside></div>`;
+  wire();
+  view.querySelector('#copy-link').dataset.version = a.v;
+  const pick = view.querySelector('#version');
+  if (pick) pick.onchange = () => { const last = latest.v; history.replaceState(history.state, '', Number(pick.value) === last ? qHref(n, id) : `${qHref(n, id)}/v${pick.value}`); questionView(n, id, Number(pick.value) === last ? undefined : Number(pick.value)); };
+  const openIdea = num => {
+    const source = view.querySelector(`#idea-${num}`);
+    if (!source) return;
+    if (matchMedia('(min-width: 1041px)').matches) {
+      view.querySelector('[data-tab="ideas"]').click();
+      if (!source.classList.contains('open')) source.querySelector('.idea-head').click();
+      const pane = source.parentElement;
+      const top = pane.scrollTop + source.getBoundingClientRect().top - pane.getBoundingClientRect().top - 8;
+      pane.scrollTo({ top, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
+      return;
+    }
+    const dialog = document.createElement('dialog');
+    dialog.className = 'dialog source-detail';
+    dialog.setAttribute('aria-labelledby', 'source-title');
+    dialog.innerHTML = `<header><strong>Идея ${num}</strong><button class="icon-btn" aria-label="Закрыть">${icon('close')}</button></header>
+      <h2 id="source-title">${esc(source.querySelector('.idea-title').textContent)}</h2>`;
+    const detail = source.querySelector('.idea-body').cloneNode(true);
+    detail.hidden = false;
+    dialog.append(detail);
+    dialog.querySelector('button').onclick = () => dialog.close();
+    dialog.onclose = () => dialog.remove();
+    dialog.onclick = e => {
+      if (e.target.closest('.ref')) {
+        dialog.close();
+        openIdea(e.target.closest('.ref').dataset.ref);
+      } else if (e.target === dialog) {
+        const rect = dialog.getBoundingClientRect();
+        if (e.clientX < rect.left || e.clientX > rect.right || e.clientY < rect.top || e.clientY > rect.bottom) dialog.close();
+      }
+    };
+    view.append(dialog);
+    dialog.showModal();
+  };
+  view.querySelectorAll('.tab').forEach((tab) => (tab.onclick = () => {
+    view.querySelectorAll('.tab').forEach((t) => t.classList.toggle('on', t === tab));
+    view.querySelector('#pane-ideas').hidden = tab.dataset.tab !== 'ideas';
+    view.querySelector('#pane-books').hidden = tab.dataset.tab !== 'books';
+  }));
+  view.querySelectorAll('.idea-head, .book-head').forEach((head2) => (head2.onclick = () => {
+    const box = head2.parentElement, open = box.classList.toggle('open');
+    head2.setAttribute('aria-expanded', open);
+    head2.nextElementSibling.hidden = !open;
+  }));
+  view.querySelectorAll('.ref').forEach((ref) => {
+    const lit = (on) => { view.querySelector(`#idea-${ref.dataset.ref}`)?.classList.toggle('lit', on); view.querySelectorAll(`.ref[data-ref="${ref.dataset.ref}"]`).forEach((r) => r.classList.toggle('lit', on)); };
+    ref.onmouseenter = () => lit(true);
+    ref.onmouseleave = () => lit(false);
+    ref.onclick = () => openIdea(ref.dataset.ref);
+  });
+}
+
+// ---------- favourites and search ----------
+async function savedView() {
+  const visible = new Set((await allQuestions()).map(q => q.id));
+  const asked = store.read('bq:asked', []);
+  const where = (x) => `<p class="from">К вопросу <a href="${qHref(x.c, x.qid)}">«${esc(x.q)}»</a></p>`;
+  const groups = [
+    ['Вопросы', Object.entries(saved.q).filter(([id]) => visible.has(id)), ([key, x]) => `<li class="q has"><a class="q-text" href="${qHref(x.c, key)}">${esc(x.q)}</a><span class="q-meta"></span>${star('q', key, x, 'Убрать из избранного')}</li>`, 'qlist'],
+    ['Идеи', Object.entries(saved.idea), ([key, x]) => `<div class="saved-item"><div><h3>${esc(x.title)}</h3><p>${esc(x.text)}</p>${(x.quotes ?? []).map((quote) => `<blockquote class="quote"><p>${esc(quote.text)}</p>${cite(quote)}</blockquote>`).join('')}${where(x)}</div>${star('idea', key, x, 'Убрать из избранного')}</div>`],
+    ['Цитаты', Object.entries(saved.quote), ([key, x]) => `<div class="saved-item"><div><blockquote class="quote"><p>${esc(x.text)}</p>${cite(x)}</blockquote>${where(x)}</div>${star('quote', key, x, 'Убрать из избранного')}</div>`],
+  ].filter(([, items]) => items.length);
+  view.innerHTML = `<header class="page-head"><h1>Избранное</h1><p>Вопросы, идеи и цитаты, которые вы отметили звёздочкой. Хранятся только в этом браузере.</p></header>
+    ${groups.length ? `<div class="tools">${groups.map(([title, items], i) => `<a class="chip" href="#saved-${i}" data-jump="saved-${i}">${title}<i>${items.length}</i></a>`).join('')}</div>` : ''}
+    ${groups.map(([title, items, draw, cls], i) => `<h2 class="sec-title" id="saved-${i}">${title}</h2><${cls ? 'ul' : 'div'} class="${cls ?? ''}">${items.sort((x, y) => y[1].at - x[1].at).map(draw).join('')}</${cls ? 'ul' : 'div'}>`).join('')}
+    ${asked.length ? `<h2 class="sec-title">Мои вопросы</h2><ul class="qlist">${asked.map((x) => `<li class="q"><span class="q-text">${esc(x.text)}</span><span class="q-meta">черновик, ${new Date(x.at).toLocaleDateString('ru-RU')}</span><span></span></li>`).join('')}</ul>` : ''}
+    ${groups.length || asked.length ? '' : `<div class="empty"><h2>Пока пусто</h2><p>Нажмите на звёздочку рядом с вопросом, идеей или цитатой — и они останутся здесь.</p><p style="margin-top:14px"><a class="btn" href="#/categories">К категориям</a></p></div>`}`;
+  view.querySelectorAll('[data-jump]').forEach((a) => (a.onclick = (e) => { e.preventDefault(); document.getElementById(a.dataset.jump).scrollIntoView(); }));
+  wire();
+  document.title = 'Избранное — Ответы';
+}
+async function searchView(words) {
+  view.innerHTML = `<header class="page-head"><h1>Поиск</h1></header>${skeleton()}`;
+  const terms = words.toLowerCase().split(/\s+/).filter(Boolean);
+  const found = (await allQuestions()).filter((q) => terms.every((t) => `${q.q} ${q.tags.join(' ')}`.toLowerCase().includes(t))).sort((x, y) => (y.a ? 1 : 0) - (x.a ? 1 : 0) || y.idx - x.idx);
+  view.innerHTML = `<header class="page-head"><h1>«${esc(words)}»</h1><p>${found.length ? `Нашлось ${plural(found.length, 'вопрос', 'вопроса', 'вопросов')}${found.length > 80 ? ', показаны первые 80' : ''}.` : 'Таких вопросов в каталоге нет. Можно задать свой.'}</p></header>
+    ${found.length ? `<ul class="qlist">${found.slice(0, 80).map((q) => row(q, q.c)).join('')}</ul>` : `<p style="margin-top:16px"><button class="btn primary" data-ask="${esc(words)}">${icon('pen')}Задать этот вопрос</button></p>`}`;
+  wire();
+  document.title = `${words} — Ответы`;
+}
+function notFound() {
+  view.innerHTML = `<div class="empty"><h2>Такой страницы нет</h2><p>Возможно, вопрос переименован или убран из каталога.</p><p style="margin-top:14px"><a class="btn" href="#/categories">К категориям</a></p></div>`;
+}
+
+// ---------- wiring ----------
+function wire() {
+  view.querySelectorAll('[data-ask]').forEach((b) => (b.onclick = () => openAsk(b.dataset.ask)));
+  const copy = view.querySelector('#copy-link');
+  if (copy) copy.onclick = () => navigator.clipboard?.writeText(copy.dataset.version ? location.href.replace(/\/v\d+$/, '') + '/v' + copy.dataset.version : location.href).then(() => toast('Ссылка скопирована'), () => toast('Не удалось скопировать'));
+}
+document.addEventListener('click', (e) => {
+  const btn = e.target.closest('[data-star]');
+  if (!btn) return;
+  e.preventDefault();
+  const [kind, key] = btn.dataset.star.split('|');
+  const on = toggleSaved(kind, key, pending.get(btn.dataset.star) ?? saved[kind][key]);
+  document.querySelectorAll(`[data-star="${CSS.escape(btn.dataset.star)}"]`).forEach((b) => { b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
+  toast(on ? 'Сохранено в избранном' : 'Убрано из избранного');
+  if (!on && location.hash === '#/saved') savedView();
+});
+
+// Every entry of the browser history gets a number and remembers how far it was scrolled: going back or forward
+// lands exactly where the reader left, a new page opens at its top, and nothing scrolls on the way.
+history.scrollRestoration = 'manual';
+const places = {};
+let entry = history.state?.n ?? 0, counter = Math.max(entry, Number(sessionStorage.getItem('bq:entries')) || 0);
+const remember = () => { places[entry] = scrollY; };
+addEventListener('scroll', remember, { passive: true });
+addEventListener('pagehide', () => { try { sessionStorage.setItem('bq:places', JSON.stringify(places)); sessionStorage.setItem('bq:entries', counter); } catch { /* no storage: positions live while the tab does */ } });
+try { Object.assign(places, JSON.parse(sessionStorage.getItem('bq:places')) ?? {}); } catch { /* nothing kept */ }
+
+let routing = 0;
+async function route() {
+  const turn = ++routing;
+  search.classList.remove('open');
+  const fresh = history.state?.n == null; // a link was followed: an entry the reader has not been on yet
+  if (fresh) {
+    counter += 1;
+    history.replaceState({ n: counter }, '');
+    places[counter] = 0;
+  }
+  entry = history.state.n;
+  const top = places[entry] ?? 0;
+  const [, kind, a, b, c] = decodeURIComponent(location.hash).split('/');
+  feed?.stop();
+  feed = null;
+  pending.clear();
+  document.querySelectorAll('.top-nav a').forEach((link) => link.classList.toggle('on', link.dataset.nav === (['q','c'].includes(kind) ? 'categories' : kind || 'home')));
+  view.classList.toggle('wide', kind === 'q');
+  if (!view.innerHTML.trim()) view.innerHTML = skeleton();
+  try {
+
+    if (!kind) await home();
+    else if (kind === 'categories') await categoriesView();
+    else if (kind === 'c' && Number(a)) await categoryView(Number(a));
+    else if (kind === 'q' && Number(a) && b) await questionView(Number(a), b, Number(c?.slice(1)) || undefined);
+    else if (kind === 'saved') await savedView();
+    else if (kind === 's' && a) await searchView(a);
+    else notFound();
+  } catch {
+    view.innerHTML = `<div class="empty"><h2>Не удалось загрузить</h2><p>Данные страницы не открылись. Обновите страницу или попробуйте ещё раз позже.</p></div>`;
+  }
+  if (turn !== routing) return; // the reader has gone on meanwhile
+  scrollTo({ top, behavior: 'instant' });
+  places[entry] = top;
+}
+addEventListener('hashchange', route);
+addEventListener('keydown', (e) => {
+  if (e.target.closest('input, textarea, dialog') || e.metaKey || e.ctrlKey || e.altKey) return;
+  if (e.key === 'ArrowLeft' && location.hash.startsWith('#/q/') && around.prev) location.hash = around.prev;
+  if (e.key === 'ArrowRight' && location.hash.startsWith('#/q/') && around.next) location.hash = around.next;
+  if (e.key === '/') { e.preventDefault(); openSearch(); }
+});
+
+// ---------- search box ----------
+const search = document.getElementById('search'), searchInput = document.getElementById('search-input');
+document.addEventListener('pointerdown', e => {
+  if (!search.contains(e.target)) search.classList.remove('open');
+});
+function openSearch() { search.classList.add('open'); searchInput.focus(); searchInput.select(); }
+document.getElementById('search-toggle').onclick = () => (search.classList.contains('open') && searchInput.value.trim() ? search.requestSubmit() : search.classList.contains('open') ? search.classList.remove('open') : openSearch());
+search.onsubmit = (e) => { e.preventDefault(); const words = searchInput.value.trim(); if (words) { location.hash = `#/s/${encodeURIComponent(words)}`; search.classList.remove('open'); searchInput.blur(); } };
+searchInput.onkeydown = (e) => { if (e.key === 'Escape') { searchInput.value = ''; search.classList.remove('open'); } };
+
+// ---------- ask a question ----------
+const ask = document.getElementById('ask'), askText = document.getElementById('ask-text'), askStatus = document.getElementById('ask-status'), askSend = document.getElementById('ask-send');
+function openAsk(text = '') {
+  askText.value = text;
+  askStatus.textContent = '';
+  askStatus.className = 'status';
+  askSend.disabled = false;
+  ask.showModal();
+  askText.focus();
+}
+document.getElementById('ask-open').onclick = () => openAsk();
+ask.querySelectorAll('[data-close]').forEach((b) => (b.onclick = () => ask.close()));
+ask.onclick = (e) => { if (e.target === ask) ask.close(); };
+document.getElementById('ask-form').onsubmit = e => {
+  e.preventDefault();
+  const text = askText.value.trim();
+  if (!text) return;
+  const list = store.read('bq:asked', []).filter(q => q.text !== text);
+  store.write('bq:asked', [{text, at: Date.now()}, ...list].slice(0, 50));
+  if (e.submitter === askSend) {
+    const url = new URL('https://github.com/fivol/answers/issues/new');
+    url.searchParams.set('title', text.slice(0, 100));
+    url.searchParams.set('body', text);
+    window.open(url.href, '_blank', 'noopener,noreferrer');
+  }
+  ask.close();
+  toast('Вопрос сохранён в этом браузере');
+  if (location.hash === '#/saved') savedView();
+};
+
+countSaved();
+route();
