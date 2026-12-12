@@ -343,6 +343,7 @@ main:has(.feed) { max-width: none; padding: 0; }
 }
 .story-body { width: 56%; }
 .story { will-change: transform, opacity; }
+.story[data-slot="0"] .artwork, .story[data-slot="1"] .artwork, .story[data-slot="-1"] .artwork { will-change: transform, opacity; }
 .story .artwork { opacity: calc(1 - var(--away,0)*.68); transform: scale(calc(1 + var(--away,0)*.13)); }
 .intro { pointer-events:none; }
 .intro a { pointer-events:auto; }

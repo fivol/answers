@@ -684,6 +684,18 @@
   "art": "data/feed/a0aac6a12267beba67ff.webp"
  },
  {
+  "id": "8555",
+  "c": 12,
+  "topic": "Вселенная",
+  "q": "Что такое время?",
+  "partial": true,
+  "books": null,
+  "ideas": 20,
+  "paper": "#f8e6e9",
+  "ink": "#512545",
+  "art": "data/feed/bc62a470dbe7dff1c338.webp"
+ },
+ {
   "id": "5122",
   "c": 16,
   "topic": "Бытие, реальность и познание",

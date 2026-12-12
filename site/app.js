@@ -91,9 +91,9 @@ const pad = n => String(n).padStart(2, '0');
 let feed;
 const feedMeta = () => initial.meta;
 
-function story(q) {
+function story(q, priority) {
   const href = qHref(q.c, q.id);
-  return `<div class="artwork landscape"><img alt="" src="${esc(q.art)}"></div>
+  return `<div class="artwork landscape"><img alt="" decoding="async" fetchpriority="${priority}" src="${esc(q.art)}"></div>
     <div class="story-body">
       <a class="topic" href="#/c/${q.c}"><small>Категория</small><span>${esc(q.topic)} ${icon('right')}</span></a>
       <h2 class="${q.q.length > 39 ? 'long' : q.q.length > 23 ? 'medium' : ''}"><a href="${href}">${esc(q.q)}</a></h2>
@@ -141,6 +141,7 @@ async function home(data = null) {
   const [prev, next] = view.querySelectorAll('.rail button');
   const dial = view.querySelector('.dial');
   const cards = new Map(), pages = new Map();
+  const radius = 2;
   const controller = new AbortController();
   const { signal } = controller;
   let current = Math.min(history.state?.slide ?? 0, total-1);
@@ -176,7 +177,16 @@ async function home(data = null) {
       if (!card.isConnected || signal.aborted) return;
       card.style.setProperty('--sky', q.paper);
       card.style.setProperty('--tone', q.ink);
-      card.innerHTML = story(q);
+      card.innerHTML = story(q, i === current ? 'high' : Math.abs(i-current) === 1 ? 'auto' : 'low');
+      // Keep the decoded image on the same DOM node throughout the gesture.
+      // A slow or broken illustration must never disable the text or navigation.
+      const image = card.querySelector('img');
+      try {
+        await image.decode();
+        card.dataset.decoded = 'true';
+      } catch {
+        if (card.isConnected && !image.naturalWidth) image.hidden = true;
+      }
     } catch {
       if (signal.aborted) return;
       card.innerHTML = '<button class="btn">Загрузить ещё раз</button>';
@@ -198,16 +208,18 @@ async function home(data = null) {
     dial.firstElementChild.textContent = i ? pad(i) : '';
     dial.lastElementChild.textContent = i+1 < total ? pad(i+2) : '';
     dial.querySelector('output').innerHTML = `<b>${pad(i+1)}</b> <small>из ${number(total)}</small>`;
-    // Mount only the focused spread and its immediate neighbours.
+    // Fetch the next small JSON page one step before its first image enters
+    // the five-card window, so the two requests do not block the same swipe.
     for (const [at, card] of cards) {
-      if (Math.abs(at-i) <= 1) continue;
+      if (Math.abs(at-i) <= radius) continue;
       const key = card.querySelector('[data-star]')?.dataset.star;
       if (key) pending.delete(key);
       card.remove();
       cards.delete(at);
     }
     for (const n of pages.keys()) if (Math.abs(n-Math.floor(i/size)) > 1) pages.delete(n);
-    for (let at = Math.max(0,i-1); at <= Math.min(total-1,i+1); at++) {
+    for (const at of [i, i+1, i-1, i+radius, i-radius]) {
+      if (at < 0 || at >= total) continue;
       let card = cards.get(at);
       if (!card) {
         card = document.createElement('article');
@@ -217,8 +229,13 @@ async function home(data = null) {
         stage.append(card);
         fill(card, at);
       }
+      const image = card.querySelector('img');
+      if (image && at === i) image.fetchPriority = 'high';
       card.dataset.slot = at-i;
       card.toggleAttribute('inert', at !== i);
+    }
+    for (const at of [i-radius-1, i+radius+1]) {
+      if (at >= 0 && at < total) page(at).catch(() => {}); // fill retries on demand
     }
   }
 
@@ -236,6 +253,7 @@ async function home(data = null) {
     intro.style.transform = `translateY(${-100 * (1-opening)}%)`;
     for (const [at, card] of cards) {
       const offset = at - value;
+      if (Math.abs(offset) >= 1.9 && card.style.opacity === '0') continue;
       const away = Math.min(1, Math.abs(offset));
       card.style.transform = `translate3d(0,${offset*97}%,0) scale(${1-away*.18})`;
       card.style.opacity = clamp(1 - Math.abs(offset)*.54, 0, 1);

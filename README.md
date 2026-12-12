@@ -13,7 +13,7 @@ python3 tools/build.py
 python3 -m http.server 8080 --directory dist
 ```
 
-Open http://localhost:8080/. The HTML contains the first five questions. The carousel mounts only the focused question and its immediate neighbours. The remaining questions and artwork load on demand. A wheel gesture moves the cards continuously and settles on release. The reader keeps breadcrumbs and desktop source tabs visible.
+Open http://localhost:8080/. The HTML contains the first five questions. The carousel keeps at most five cards mounted and pre-decodes artwork for two questions in either direction. The remaining questions and artwork load on demand. A wheel gesture moves the cards continuously and settles on release. The reader keeps breadcrumbs and desktop source tabs visible.
 
 ## Editing and publishing
 
