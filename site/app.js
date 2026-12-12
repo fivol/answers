@@ -147,7 +147,9 @@ async function home(data = null) {
   let frame;
   feed = {
     meta,
+    get idle() { return !drag && position === current; },
     stop() {
+      clearTimeout(wheelEnd);
       controller.abort();
       cancelAnimationFrame(frame);
     },
@@ -220,11 +222,77 @@ async function home(data = null) {
     }
   }
 
-  function move(step) {
-    const target = Math.max(0, Math.min(total-1, current+step));
-    if (target === current) return;
-    show(target);
+  // Keep the visual position fractional until the gesture ends. A new drag
+  // takes over the running animation at its current position, without a lock.
+  const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+  const intro = root.querySelector('.intro');
+  const clamp = (x, min, max) => Math.max(min, Math.min(max, x));
+  let position = current, drag = null, touch = null, wheelEnd;
+  function paint(value) {
+    position = value;
+    const opening = clamp(1 - value, 0, 1);
+    stage.style.setProperty('--intro', opening);
+    intro.style.opacity = Math.max(0, 1 - Math.abs(value)*4);
+    intro.style.transform = `translateY(${-100 * (1-opening)}%)`;
+    for (const [at, card] of cards) {
+      const offset = at - value;
+      const away = Math.min(1, Math.abs(offset));
+      card.style.transform = `translate3d(0,${offset*97}%,0) scale(${1-away*.18})`;
+      card.style.opacity = clamp(1 - Math.abs(offset)*.54, 0, 1);
+      card.style.setProperty('--away', away);
+    }
+  }
 
+  function settle(target) {
+    clearTimeout(wheelEnd);
+    cancelAnimationFrame(frame);
+    drag = null;
+    const start = position;
+    if (target !== current) show(target);
+    const delta = current - start;
+    if (reduced.matches || Math.abs(delta) > 1.5 || Math.abs(delta) < .001) {
+      paint(current);
+      return;
+    }
+    const duration = 180 + Math.min(1, Math.abs(delta)) * 245;
+    const began = performance.now();
+    function tick(now) {
+      const t = clamp((now-began)/duration, 0, 1);
+      paint(current - delta * (1-t)**3);
+      if (t < 1) frame = requestAnimationFrame(tick);
+    }
+    paint(start);
+    frame = requestAnimationFrame(tick);
+  }
+
+  function move(step) {
+    settle(clamp(current + step, 0, total-1));
+  }
+
+  function pull(pixels, now) {
+    if (!drag) {
+      cancelAnimationFrame(frame);
+      drag = { start: position, length: stage.clientHeight * .97, pixels: 0, last: now, velocity: 0 };
+    }
+    const dt = clamp(now-drag.last, 8, 80);
+    drag.velocity = .4*drag.velocity + .6*pixels/dt;
+    drag.last = now;
+    drag.pixels = clamp(drag.pixels + pixels, -drag.length, drag.length);
+    let offset = drag.pixels/drag.length;
+    if (current + offset < 0 || current + offset > total-1) {
+      offset = .105 * Math.tanh(offset/.15);
+    }
+    // Ease out any unfinished snap as the pointer travels.
+    const carry = (drag.start-current) * (1-Math.abs(offset));
+    paint(current + offset + carry);
+  }
+
+  function release(cancel = false) {
+    if (!drag) return;
+    const { pixels, velocity, length } = drag;
+    const flick = Math.abs(pixels) >= 24 && Math.sign(pixels)*velocity > .48;
+    const advance = !cancel && (Math.abs(pixels) >= Math.min(72, length*.14) || flick);
+    move(advance ? Math.sign(pixels) : 0);
   }
   for (const link of document.querySelectorAll('.brand, [data-nav="home"]')) {
     link.addEventListener('click', e => {
@@ -248,61 +316,43 @@ async function home(data = null) {
     const direction = { ArrowDown: 1, PageDown: 1, ArrowUp: -1, PageUp: -1, Home: -total, End: total }[e.key];
     if (direction) {
       e.preventDefault();
+      if (e.repeat) return;
       move(direction);
     }
   }, { signal });
 
-  // A trackpad can send several peaks and even reverse sign during a single
-  // flick. Only silence ends a wheel gesture, never acceleration or a bounce.
-  let touch, lastWheel = -Infinity, distance = 0, consumed = false;
-  let suppressClickUntil = 0;
+  // The wheel stream includes momentum. Track every delta, then snap once
+  // after the last event. A touch stream has an explicit end instead.
   addEventListener('wheel', e => {
-    if (!interactive() || e.ctrlKey || !e.deltaY) return;
-    if (Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
+    if (touch || !interactive() || e.ctrlKey || !e.deltaY || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
     e.preventDefault();
-    if (e.timeStamp - lastWheel > 210) {
-      consumed = false;
-      distance = 0;
-    }
-    lastWheel = e.timeStamp;
-    if (consumed || touch || performance.now() < suppressClickUntil) return;
-    distance += e.deltaY * (e.deltaMode ? 30 : 1);
-    if (Math.abs(distance) < 18) return;
-    consumed = true;
-    move(Math.sign(distance));
+    const unit = e.deltaMode === 1 ? 32 : e.deltaMode === 2 ? stage.clientHeight : 1;
+    pull(e.deltaY * unit, e.timeStamp);
+    clearTimeout(wheelEnd);
+    wheelEnd = setTimeout(release, 110);
   }, { signal, passive: false });
 
-  root.addEventListener('click', e => {
-    if (e.detail && performance.now() < suppressClickUntil) {
-      e.preventDefault();
-      e.stopPropagation();
-    }
-  }, true);
   root.addEventListener('touchstart', e => {
-    touch = e.touches.length === 1 ? { x:e.touches[0].clientX, y:e.touches[0].clientY } : null;
+    if (drag) release();
+    const point = e.touches[0];
+    touch = e.touches.length === 1 ? { x: point.clientX, y: point.clientY, last: point.clientY } : null;
   }, { passive: true });
   root.addEventListener('touchmove', e => {
-    if (!touch || e.touches.length !== 1) { touch = null; return; }
-    const dy = e.touches[0].clientY - touch.y;
-    if (Math.abs(dy) < Math.abs(e.touches[0].clientX-touch.x)) return;
+    if (!touch || e.touches.length !== 1) return;
+    const point = e.touches[0];
+    if (!drag && Math.abs(point.clientY-touch.y) < Math.abs(point.clientX-touch.x)) return;
     if (e.cancelable) e.preventDefault();
-    touch.dy = dy;
-    stage.style.setProperty('--drag', Math.max(-100, Math.min(100, dy*.55))+'px');
-    stage.classList.add('dragging');
-  }, { passive:false });
-  function release(e) {
-    stage.classList.remove('dragging');
-    stage.style.removeProperty('--drag');
-    if (e.type === 'touchend' && Math.abs(touch?.dy) > 40) {
-      suppressClickUntil = performance.now() + 350;
-      move(-Math.sign(touch.dy));
-    }
+    pull(touch.last-point.clientY, e.timeStamp);
+    touch.last = point.clientY;
+  }, { passive: false });
+  function endTouch(e) {
+    if (touch) release(e.type === 'touchcancel');
     touch = null;
   }
-  root.addEventListener('touchend', release);
-  root.addEventListener('touchcancel', release);
+  root.addEventListener('touchend', endTouch);
+  root.addEventListener('touchcancel', endTouch);
   show(current);
-  frame = requestAnimationFrame(() => root.classList.add('live'));
+  paint(current);
 }
 
 async function categoriesView() {
