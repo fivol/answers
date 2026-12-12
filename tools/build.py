@@ -64,9 +64,9 @@ def publish():
                 qid = q['id']
                 check(re.fullmatch('[A-Za-z0-9_-]+',qid) and qid not in questions,qid)
                 questions[qid] = dict(q,c=n)
-                partial = q['a']['partial']
-                folder = 'partial' if partial else 'a'
-                answer = data(f'{folder}/{qid}.json')
+                check('partial' not in q['a'] and q['a'].get('v'),qid)
+                answer = data(f'a/{qid}.json')
+                check(answer.get('text','').strip(),qid)
                 versions = [answer]
                 for v in answer.get('versions',[]):
                     version = int(v['v'])
@@ -81,13 +81,12 @@ def publish():
                         check(set(idea)<=set('n title text quotes'.split()),qid)
                         for quote in idea['quotes']:
                             check(set(quote)<=set('text author book chapter'.split()) and len(quote['text'])<=340,qid)
-                if not partial:
-                    ready += 1
-                    quotes += sum(len(idea['quotes']) for idea in answer['ideas'])
+                ready += 1
+                quotes += sum(len(idea['quotes']) for idea in answer['ideas'])
     check(len(rows)==len(questions)==len({r['art'] for r in rows}) and {r['id'] for r in rows}==set(questions),'order')
     for row in rows:
         q = questions[row['id']]
-        check(row['c']==q['c'] and row['q']==q['q'] and row['partial']==q['a']['partial'],row['id'])
+        check(row['c']==q['c'] and row['q']==q['q'] and 'partial' not in row,row['id'])
         art = row['art']
         if re.fullmatch(r'data/feed/[a-f0-9]{20}\.webp',art):
             asset(CONTENT,art[5:],art)

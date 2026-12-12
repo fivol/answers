@@ -42,18 +42,17 @@ def excerpt(text, context):
     return ('…' if start else '') + text[start:end].strip() + ('…' if end<len(text) else '')
 
 
-def clean_answer(raw, partial):
+def clean_answer(raw):
     answer = fields(raw, 'id question')
     answer['ideas'] = []
     for item in raw['ideas']:
         idea = fields(item, 'n title text')
         idea['quotes'] = [dict(fields(q,'author book chapter'), text=excerpt(q['text'], idea['title']+' '+idea['text'])) for q in item['quotes']]
         answer['ideas'].append(idea)
-    if not partial:
-        answer.update(fields(raw,'title text next v'))
-        answer['books'] = [fields(b,'title author') for b in raw['books']]
-        answer['versions'] = [fields(v,'date depth v') for v in raw['versions']]
-        answer['asked'] = fields(raw['asked'],'date depth')
+    answer.update(fields(raw,'title text next v'))
+    answer['books'] = [fields(b,'title author') for b in raw['books']]
+    answer['versions'] = [fields(v,'date depth v') for v in raw['versions']]
+    answer['asked'] = fields(raw['asked'],'date depth')
     return answer
 
 
@@ -69,32 +68,40 @@ def export(src, out):
         for s in read(src/f'c/{n}.json')['sections']:
             section = dict(title=s['title'], questions=[])
             for q in s['questions']:
+                if q['a'].get('partial') is not False:
+                    continue
                 qid = q['id']
                 if not re.fullmatch('[A-Za-z0-9_-]+', qid) or qid in catalogue:
                     raise ValueError('Invalid question ID')
                 item = fields(q,'id q tags idx num')
-                item['a'] = fields(q['a'],'partial books ideas quotes v')
+                item['a'] = fields(q['a'],'books ideas quotes v')
                 section['questions'].append(item)
                 catalogue[qid] = (item,n)
-                partial = q['a']['partial']
-                folder = 'partial' if partial else 'a'
-                path = f'{folder}/{qid}.json'
-                answer = clean_answer(read(src/path),partial)
+                path = f'a/{qid}.json'
+                answer = clean_answer(read(src/path))
+                if not answer['text'].strip():
+                    raise ValueError(f'Empty answer: {qid}')
                 dump(out/path,answer)
                 for v in answer.get('versions',[]):
                     if v['v'] == answer['v']:
                         continue
                     path = f"a/{qid}.v{int(v['v'])}.json"
-                    dump(out/path,clean_answer(read(src/path),False))
-            category['sections'].append(section)
+                    dump(out/path,clean_answer(read(src/path)))
+            if section['questions']:
+                category['sections'].append(section)
+        published = [q for s in category['sections'] for q in s['questions']]
+        if not published:
+            continue
         dump(out/f'c/{n}.json',category)
-        topics.append(dict(fields(c,'n title count'),top=[fields(t,'q') for t in c['top'][:1]]))
+        topics.append(dict(fields(c,'n title'), count=len(published), top=[fields(max(published, key=lambda x:x['idx']),'q')]))
     dump(out/'index.json',dict(categories=topics))
     rows = []
     for page in range(0,meta['total'],meta['size']):
         for row in read(src/f"feed/{page//meta['size']}.json"):
+            if row.get('partial') is not False:
+                continue
             item,n = catalogue[row['id']]
-            if n != row['c'] or item['q'] != row['q'] or item['a']['partial'] != row['partial']:
+            if n != row['c'] or item['q'] != row['q']:
                 raise ValueError('Catalogue changed during export. Retry.')
             art = row['art']
             if re.fullmatch(r'data/feed/[a-f0-9]{20}\.webp',art):
@@ -103,7 +110,7 @@ def export(src, out):
                 shutil.copyfile(src/'feed'/target.name,target)
             elif not re.fullmatch(r'landscapes/[0-5]\.webp',art):
                 raise ValueError('Unknown artwork')
-            rows.append(fields(row,'id c topic q partial books ideas paper ink art'))
+            rows.append(fields(row,'id c topic q books ideas paper ink art'))
     if len(rows) != len(catalogue) or len({r['id'] for r in rows})!=len(rows) or meta!=read(src/'feed/meta.json'):
         raise ValueError('Inconsistent snapshot. Retry.')
     dump(out/'order.json',rows)

@@ -18,7 +18,6 @@
      "idx": 63,
      "num": "20 тыс. просмотров",
      "a": {
-      "partial": false,
       "books": 35,
       "ideas": 19,
       "quotes": 154,
@@ -37,7 +36,6 @@
      "idx": 62,
      "num": "13 тыс. ответов",
      "a": {
-      "partial": false,
       "books": 30,
       "ideas": 16,
       "quotes": 67,
@@ -56,7 +54,6 @@
      "idx": 57,
      "num": "84 тыс. просмотров",
      "a": {
-      "partial": false,
       "books": 38,
       "ideas": 20,
       "quotes": 145,
@@ -75,7 +72,6 @@
      "idx": 57,
      "num": "74 ответа",
      "a": {
-      "partial": false,
       "books": 40,
       "ideas": 20,
       "quotes": 161,

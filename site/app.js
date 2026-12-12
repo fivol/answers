@@ -54,13 +54,8 @@ const toast = (text) => {
 };
 const skeleton = () => `<span class="sk big"></span>${'<span class="sk"></span>'.repeat(7)}`;
 const pop = (q) => (!q.idx ? '' : `<span class="pop" title="Индекс популярности ${q.idx} из 100${q.num ? ` · ${esc(q.num)}` : ''}"><span class="pop-bar"><b style="width:${q.idx}%"></b></span>${q.num ? `<span class="pop-fig">${esc(q.num)}</span>` : ''}</span>`);
-function badge(a) {
-  const phase = { running: 'в работе', stopped: 'приостановлено', error: 'на доработке' }[a.status];
-  const label = a.partial ? 'Частично · ' + (phase || 'на проверке') : phase ? 'Есть ответ · обновление ' + phase : 'Готово';
-  return `<span class="badge${a.partial ? ' partial' : ''}">${label}</span>`;
-}
 const row = (q, c) => `<li class="q${q.a ? ' has' : ''}"><a class="q-text" href="${qHref(c, q.id)}">${esc(q.q)}</a>
-  <span class="q-meta">${badge(q.a)}${pop(q)}</span>${star('q', q.id, { q: q.q, c }, 'Сохранить вопрос')}</li>`;
+  <span class="q-meta">${pop(q)}</span>${star('q', q.id, { q: q.q, c }, 'Сохранить вопрос')}</li>`;
 const crumbs = (parts) => `<nav class="crumbs" aria-label="Где вы">${parts.map((p) => (p.href ? `<a href="${p.href}">${esc(p.title)}</a>` : `<span>${esc(p.title)}</span>`)).join(icon('right'))}</nav>`;
 
 // The text of an answer: paragraphs, "## " subheadings, lists, tables, **bold**, and [[n]] — the idea a statement stands on.
@@ -98,10 +93,10 @@ function story(q, priority) {
       <a class="topic" href="#/c/${q.c}"><small>Категория</small><span>${esc(q.topic)} ${icon('right')}</span></a>
       <h2 class="${q.q.length > 39 ? 'long' : q.q.length > 23 ? 'medium' : ''}"><a href="${href}">${esc(q.q)}</a></h2>
       <div class="story-actions">
-        <a class="btn primary" href="${href}">${q.partial ? 'Читать фрагмент' : 'Читать ответ'} ${icon('arrow')}</a>
+        <a class="btn primary" href="${href}">Читать ответ ${icon('arrow')}</a>
         ${star('q', q.id, { q: q.q, c: q.c }, 'Сохранить вопрос')}
       </div>
-      <div class="sources">${icon('book')}${q.partial ? 'Частичный ответ' : plural(q.books, 'книга', 'книги', 'книг')} · ${plural(q.ideas, 'идея', 'идеи', 'идей')}</div>
+      <div class="sources">${icon('book')}${plural(q.books, 'книга', 'книги', 'книг')} · ${plural(q.ideas, 'идея', 'идеи', 'идей')}</div>
     </div>`;
 }
 
@@ -111,7 +106,7 @@ async function home(data = null) {
   if (turn !== routing) return;
   feed?.stop();
   pending.clear();
-  const { total, size, ready, topics, quotes } = meta;
+  const { total, size, topics, quotes } = meta;
   if (!total) {
     view.innerHTML = '<div id="progress" role="status">София готовит первые материалы.</div>';
     feed = { meta, stop() {} };
@@ -121,14 +116,18 @@ async function home(data = null) {
   view.innerHTML = `
     <div class="rail" role="group" aria-label="Листать вопросы">
       <button aria-label="Предыдущий вопрос">${icon('arrow')}</button>
-      <div class="dial"><span></span><output></output><span></span></div>
+      <div class="dial">
+        <div class="digits" aria-hidden="true"></div>
+        <small aria-hidden="true">из ${number(total)}</small>
+        <output></output>
+      </div>
       <button aria-label="Следующий вопрос" id="hero-next">${icon('arrow')}</button>
     </div>
     <section class="feed" aria-label="Вопросы">
       <header class="intro">
         <h1>София собирает ответы из книг и показывает, на чём они основаны</h1>
         <div class="stats">
-          ${stat('book',ready,'ответ','ответа','ответов')}
+          ${stat('book',total,'ответ','ответа','ответов')}
           <a href="#/categories">${stat('grid',topics,'категория','категории','категорий')}</a>
           ${stat('quote',quotes,'цитата','цитаты','цитат')}
         </div>
@@ -140,6 +139,7 @@ async function home(data = null) {
   const stage = root.querySelector('.stage');
   const [prev, next] = view.querySelectorAll('.rail button');
   const dial = view.querySelector('.dial');
+  const digits = new Map();
   const cards = new Map(), pages = new Map();
   const radius = 2;
   const controller = new AbortController();
@@ -195,19 +195,13 @@ async function home(data = null) {
   }
 
   function show(i) {
-    const direction = Math.sign(i - current);
-    if (direction && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
-      dial.animate([{transform: `translateY(${direction * 11}px)`, opacity: .4}, {transform: 'none', opacity: 1}], {duration: 300});
-    }
     current = i;
     history.replaceState({ ...history.state, slide: i }, '');
     root.classList.toggle('opening', i === 0);
     root.querySelector('.intro').inert = i !== 0;
     prev.disabled = i === 0;
     next.disabled = i === total-1;
-    dial.firstElementChild.textContent = i ? pad(i) : '';
-    dial.lastElementChild.textContent = i+1 < total ? pad(i+2) : '';
-    dial.querySelector('output').innerHTML = `<b>${pad(i+1)}</b> <small>из ${number(total)}</small>`;
+    dial.querySelector('output').textContent = `Вопрос ${i+1} из ${number(total)}`;
     // Fetch the next small JSON page one step before its first image enters
     // the five-card window, so the two requests do not block the same swipe.
     for (const [at, card] of cards) {
@@ -216,6 +210,8 @@ async function home(data = null) {
       if (key) pending.delete(key);
       card.remove();
       cards.delete(at);
+      digits.get(at).remove();
+      digits.delete(at);
     }
     for (const n of pages.keys()) if (Math.abs(n-Math.floor(i/size)) > 1) pages.delete(n);
     for (const at of [i, i+1, i-1, i+radius, i-radius]) {
@@ -225,6 +221,10 @@ async function home(data = null) {
         card = document.createElement('article');
         card.className = 'story';
         card.dataset.index = at;
+        const digit = document.createElement('b');
+        digit.textContent = pad(at + 1);
+        dial.querySelector('.digits').append(digit);
+        digits.set(at, digit);
         cards.set(at, card);
         stage.append(card);
         fill(card, at);
@@ -258,6 +258,10 @@ async function home(data = null) {
       card.style.transform = `translate3d(0,${offset*97}%,0) scale(${1-away*.18})`;
       card.style.opacity = clamp(1 - Math.abs(offset)*.54, 0, 1);
       card.style.setProperty('--away', away);
+      // The label and its spread share the exact same fractional position.
+      const digit = digits.get(at);
+      digit.style.transform = `translate3d(0,${offset*100}%,0) scale(${1-away*.34})`;
+      digit.style.opacity = clamp(1 - Math.abs(offset)*.53, 0, 1);
     }
   }
 
@@ -383,34 +387,31 @@ async function categoriesView() {
 }
 
 // ---------- category ----------
-const catState = new Map(); // per category: { section, only }
+const catState = new Map(); // per category: { section, shown }
 async function categoryView(n) {
   const cat = await category(n);
-  const state = catState.get(n) ?? catState.set(n, { section: -1, only: false, shown: 60 }).get(n);
+  const state = catState.get(n) ?? catState.set(n, { section: -1, shown: 60 }).get(n);
   if (!cat.sections.length) return notFound();
   if (state.section >= cat.sections.length) state.section = -1;
-  const keep = (q) => !state.only || !q.a.partial;
-  const answered = cat.sections.reduce((sum, s) => sum + s.questions.filter((q) => !q.a.partial).length, 0);
   const total = cat.sections.reduce((sum, s) => sum + s.questions.length, 0);
   let list;
   if (state.section < 0) {
     list = cat.sections.map((s, i) => {
-      const qs = s.questions.filter(keep);
+      const qs = s.questions;
       return qs.length ? `<h2 class="sec-title">${esc(s.title)}</h2><ul class="qlist">${qs.slice(0, 6).map((q) => row(q, n)).join('')}</ul>
         ${qs.length > 6 ? `<button class="btn small more" data-section="${i}">Все ${plural(qs.length, 'вопрос', 'вопроса', 'вопросов')} подтемы</button>` : ''}` : '';
     }).join('');
   } else {
-    const qs = cat.sections[state.section].questions.filter(keep);
+    const qs = cat.sections[state.section].questions;
     list = `<ul class="qlist">${qs.slice(0, state.shown).map((q) => row(q, n)).join('')}</ul>${qs.length > state.shown ? `<button class="btn small more" id="show-more">Показать ещё ${Math.min(60, qs.length - state.shown)}</button>` : ''}`;
   }
   view.innerHTML = `${crumbs([{ title: 'Категории', href: '#/categories' }, { title: cat.title }])}
     <header class="cat-head"><h1>${esc(cat.title)}</h1><p>${plural(total, 'вопрос', 'вопроса', 'вопросов')} о том, что люди называют так: ${esc(cat.tags)}.</p></header>
     <div class="tools"><button class="chip${state.section < 0 ? ' on' : ''}" data-section="-1">Все подтемы<i>${total}</i></button>
       ${cat.sections.map((s, i) => `<button class="chip${state.section === i ? ' on' : ''}" data-section="${i}">${esc(s.title)}<i>${s.questions.length}</i></button>`).join('')}
-      ${answered < total && answered ? `<label class="switch"><input type="checkbox" id="only"${state.only ? ' checked' : ''}>Только готовые<span>${answered}</span></label>` : ''}</div>
-    ${list || `<div class="empty"><h2>Ответов здесь пока нет</h2><p>Каталог наполняется постепенно. Снимите «Только готовые», чтобы увидеть частичные ответы.</p></div>`}`;
+    </div>
+    ${list}`;
   view.querySelectorAll('[data-section]').forEach((b) => (b.onclick = () => { state.section = Number(b.dataset.section); state.shown = 60; categoryView(n); if (b.classList.contains('more')) document.querySelector('.tools').scrollIntoView({ block: 'start', behavior: 'instant' }); }));
-  if (view.querySelector('#only')) view.querySelector('#only').onchange = (e) => { state.only = e.target.checked; categoryView(n); };
   const more = view.querySelector('#show-more');
   if (more) more.onclick = () => { state.shown += 60; categoryView(n); };
   document.title = `${cat.title} — Ответы`;
@@ -434,15 +435,6 @@ async function questionView(n, id, version) {
       ${flat[at - 1] ? `<a href="${around.prev}"><small>← Предыдущий</small><span>${esc(flat[at - 1].q)}</span></a>` : '<span></span>'}
       ${flat[at + 1] ? `<a class="r" href="${around.next}"><small>Следующий →</small><span>${esc(flat[at + 1].q)}</span></a>` : ''}</div></section>`;
   document.title = `${q.q} — Ответы`;
-  if (q.a.partial) {
-    const draft = await load(`partial/${id}`);
-    if (turn !== routing) return;
-    view.innerHTML = `${trail}<div class="qa-main">${head(badge(q.a))}
-      <p class="note">Итоговый текст ещё не готов. Здесь собраны предварительные выводы и отрывки из книг. При редактуре они могут измениться.</p>
-      <section class="preview">${draft.ideas.map(idea => `<details><summary>${esc(idea.title)}</summary><p>${esc(idea.text)}</p>
-      ${idea.quotes.map(x => `<blockquote class="quote"><p>${esc(x.text)}</p>${cite(x)}</blockquote>`).join('')}</details>`).join('')}</section>${pager}</div>`;
-    return wire();
-  }
   if (!view.querySelector(".qa")) view.innerHTML = `${trail}<div class="qa"><div class="qa-main">${head('')}${skeleton()}</div></div>`;
   const latest = await load(`a/${id}`);
   const a = version && version !== latest.v ? await load(`a/${id}.v${version}`) : latest;
@@ -460,9 +452,17 @@ async function questionView(n, id, version) {
   // An answer may have been written more than once (another depth, a newer model): the latest is shown, the rest can be opened.
   const stamp = (x) => [esc(x.depth), esc(x.date.split('-').reverse().join('.'))].filter(Boolean).join(' · ');
   const versions = latest.versions.length > 1
-    ? `<label class="ver">Версия <select id="version" aria-label="Версия ответа">${latest.versions.map(x => `<option value="${x.v}"${x.v === a.v ? ' selected' : ''}>${x.v} — ${stamp(x)}</option>`).join('')}</select></label>`
+    ? `<div class="version-picker">
+        <button id="version" aria-haspopup="menu" aria-expanded="false" aria-controls="versions">
+          <span>Версия ${a.v} · ${esc(a.asked.date.split('-').reverse().join('.'))}</span>${icon('down')}
+        </button>
+        <div id="versions" role="menu" aria-label="Версия ответа" hidden>
+          ${[...latest.versions].reverse().map(x => `<button role="menuitemradio" aria-checked="${x.v === a.v}" data-version="${x.v}">
+            <span>Версия ${x.v}<small>${stamp(x)}</small></span>${x.v === a.v ? icon('check') : ''}
+          </button>`).join('')}
+        </div></div>`
     : `<span class="ver">Версия ${a.v} · ${stamp(a.asked)}</span>`;
-  const facts = `${badge(q.a)}<span>Ответ собран по ${plural(a.books.length, 'книге', 'книгам', 'книгам')}: ${plural(a.ideas.length, 'идея', 'идеи', 'идей')}, ${plural(quotes, 'цитата', 'цитаты', 'цитат')}</span>${versions}${pop(q)}`;
+  const facts = `<span>Ответ собран по ${plural(a.books.length, 'книге', 'книгам', 'книгам')}: ${plural(a.ideas.length, 'идея', 'идеи', 'идей')}, ${plural(quotes, 'цитата', 'цитаты', 'цитат')}</span>${versions}${pop(q)}`;
   const ideaHtml = (idea) => {
     const authors = new Map();
     for (const quote of idea.quotes) {
@@ -494,7 +494,49 @@ async function questionView(n, id, version) {
   wire();
   view.querySelector('#copy-link').dataset.version = a.v;
   const pick = view.querySelector('#version');
-  if (pick) pick.onchange = () => { const last = latest.v; history.replaceState(history.state, '', Number(pick.value) === last ? qHref(n, id) : `${qHref(n, id)}/v${pick.value}`); questionView(n, id, Number(pick.value) === last ? undefined : Number(pick.value)); };
+  if (pick) {
+    const menu = view.querySelector('#versions');
+    const choices = [...menu.querySelectorAll('button')];
+    const close = () => {
+      menu.hidden = true;
+      pick.setAttribute('aria-expanded', 'false');
+    };
+    const open = () => {
+      menu.hidden = false;
+      pick.setAttribute('aria-expanded', 'true');
+      const rect = pick.getBoundingClientRect();
+      menu.style.left = Math.max(12, Math.min(rect.left, innerWidth-menu.offsetWidth-12))+'px';
+      const above = innerHeight-rect.bottom < menu.offsetHeight+12 && rect.top > innerHeight/2;
+      menu.style.top = (above ? rect.top-menu.offsetHeight-8 : rect.bottom+8)+'px';
+      (menu.querySelector('[aria-checked="true"]') ?? choices[0]).focus({preventScroll:true});
+    };
+    pick.onclick = () => menu.hidden ? open() : close();
+    pick.parentElement.onfocusout = e => {
+      if (e.relatedTarget && !pick.parentElement.contains(e.relatedTarget)) close();
+    };
+    pick.parentElement.onkeydown = e => {
+      if (!['ArrowDown','ArrowUp','Escape','Home','End'].includes(e.key)) return;
+      e.preventDefault();
+      if (e.key === 'Escape') {
+        close();
+        pick.focus({preventScroll:true});
+      } else if (menu.hidden) open();
+      else {
+        const pos = choices.indexOf(document.activeElement);
+        const next = e.key === 'Home' ? 0 : e.key === 'End' ? choices.length-1 :
+          (pos + (e.key === 'ArrowDown' ? 1 : -1) + choices.length) % choices.length;
+        choices[next].focus({preventScroll:true});
+      }
+    };
+    for (const choice of choices) choice.onclick = () => {
+      close();
+      const value = Number(choice.dataset.version);
+      if (value === a.v) return pick.focus({preventScroll:true});
+      const selected = value === latest.v ? undefined : value;
+      history.replaceState(history.state, '', qHref(n,id) + (selected ? '/v'+selected : ''));
+      questionView(n, id, selected);
+    };
+  }
   const openIdea = num => {
     const source = view.querySelector(`#idea-${num}`);
     if (!source) return;
@@ -602,6 +644,18 @@ const places = {};
 let entry = history.state?.n ?? 0, counter = Math.max(entry, Number(sessionStorage.getItem('bq:entries')) || 0);
 const remember = () => { places[entry] = scrollY; };
 addEventListener('scroll', remember, { passive: true });
+function dismissVersions() {
+  const menu = view.querySelector('#versions:not([hidden])');
+  if (menu) {
+    menu.hidden = true;
+    view.querySelector('#version').setAttribute('aria-expanded','false');
+  }
+}
+addEventListener('scroll', dismissVersions, { passive: true });
+addEventListener('resize', dismissVersions);
+document.addEventListener('pointerdown', e => {
+  if (!e.target.closest('.version-picker')) dismissVersions();
+});
 addEventListener('pagehide', () => { try { sessionStorage.setItem('bq:places', JSON.stringify(places)); sessionStorage.setItem('bq:entries', counter); } catch { /* no storage: positions live while the tab does */ } });
 try { Object.assign(places, JSON.parse(sessionStorage.getItem('bq:places')) ?? {}); } catch { /* nothing kept */ }
 

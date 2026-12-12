@@ -17,7 +17,7 @@ Open http://localhost:8080/. The HTML contains the first five questions. The car
 
 ## Editing and publishing
 
-- Edit the frontend in `site/` and public text in `content/`. Keep answers in `a/`, previews in `partial/` and categories in `c/`. The question order and artwork references live in `order.json`. Changes imported from the authoring workspace replace the public content snapshot.
+- Edit the frontend in `site/` and public text in `content/`. Keep answers in `a/`, categories in `c/`. The question order and artwork references live in `order.json`. Changes imported from the authoring workspace replace the public content snapshot.
 - For a fresh catalogue from the local authoring project, run the following from the root of this checkout. Only the local machine needs the private source folder. The workflow never accesses the original library.
 
 ```sh
@@ -25,12 +25,12 @@ python3 tools/sync.py ../book-graph/variants/answers
 python3 tools/build.py
 git add -- content
 git diff --cached --stat
-git diff --cached -- content/a content/partial
+git diff --cached -- content/a
 git commit -m "Update the public catalogue"
 git push origin main
 ```
 
-Review the staged excerpts and attributions before committing. The importer selects only reader-facing fields and shortens long passages to at most 340 characters, marking omissions with ellipses. It never imports entire books, private conversations, credentials or runtime configuration. Counts include citations where they occur across completed answers. Partial answers are labelled separately. The public question form saves drafts in the browser or opens GitHub Issues for explicit public submission.
+Review the staged excerpts and attributions before committing. The importer selects only reader-facing fields and shortens long passages to at most 340 characters, marking omissions with ellipses. It never imports entire books, private conversations, credentials or runtime configuration. Counts include citations where they occur across completed answers. Only completed answers enter the public catalogue. The import skips unfinished material, empty sections and empty categories. The build rejects partial entries. The public question form saves drafts in the browser or opens GitHub Issues for explicit public submission.
 
 ## Deployment and domains
 

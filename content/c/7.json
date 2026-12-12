@@ -18,7 +18,6 @@
      "idx": 72,
      "num": "564 тыс. просмотров",
      "a": {
-      "partial": false,
       "books": 36,
       "ideas": 19,
       "quotes": 83,
@@ -37,7 +36,6 @@
      "idx": 68,
      "num": "360 тыс. просмотров",
      "a": {
-      "partial": false,
       "books": 33,
       "ideas": 18,
       "quotes": 108,
@@ -61,7 +59,6 @@
      "idx": 60,
      "num": "138 тыс. просмотров",
      "a": {
-      "partial": false,
       "books": 32,
       "ideas": 19,
       "quotes": 80,
@@ -85,7 +82,6 @@
      "idx": 63,
      "num": "27 тыс. просмотров",
      "a": {
-      "partial": false,
       "books": 42,
       "ideas": 19,
       "quotes": 84,
@@ -109,8 +105,10 @@
      "idx": 56,
      "num": "29 тыс. просмотров",
      "a": {
-      "partial": true,
-      "ideas": 17
+      "books": 34,
+      "ideas": 17,
+      "quotes": 72,
+      "v": 1
      }
     }
    ]

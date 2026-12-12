@@ -49,10 +49,8 @@
 !/content/order.json
 !/content/a/
 !/content/c/
-!/content/partial/
 !/content/feed/
 /content/*/*
 !/content/a/*.json
 !/content/c/*.json
-!/content/partial/*.json
 !/content/feed/*.webp
