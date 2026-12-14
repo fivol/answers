@@ -52,10 +52,10 @@
 <dialog id="ask" class="dialog" aria-labelledby="ask-title">
   <form method="dialog" id="ask-form">
     <header><h2 id="ask-title">Задать вопрос</h2><button type="button" class="icon-btn" data-close aria-label="Закрыть"><svg><use href="#i-close"/></svg></button></header>
-    <p class="hint">Сохраните вопрос в этом браузере или откройте GitHub, чтобы предложить его автору. После подтверждения на GitHub вопрос станет публичным. Не указывайте личные данные.</p>
+    <p class="hint">Сохраните вопрос в этом браузере или предложите его автору. Откроется форма на GitHub, где нужно подтвердить публикацию. Вопрос будет виден всем, поэтому не указывайте личные данные.</p>
     <label class="field"><span>Ваш вопрос</span><textarea id="ask-text" rows="4" maxlength="600" required placeholder="Например: как понять, чего я хочу на самом деле?"></textarea></label>
     <p class="status" id="ask-status" role="status"></p>
-    <footer><button type="submit" class="btn">Сохранить у себя</button><button type="submit" class="btn primary" id="ask-send">Открыть GitHub</button></footer>
+    <footer><button type="submit" class="btn">Сохранить у себя</button><button type="submit" class="btn primary" id="ask-send">Предложить вопрос</button></footer>
   </form>
 </dialog>
 <div class="toast" id="toast" role="status" hidden></div>

@@ -328,9 +328,11 @@ main:has(.feed) { max-width: none; padding: 0; }
 .stats svg { color: #b94a21; width: 21px; height: 21px; }
 .stage { width: min(1180px, 100% - 175px); height: var(--height); position: relative; transform: translateY(calc(var(--intro,0) * var(--opening-offset,34px))); }
 .story {
+  --story-radius: 36px;
   position: absolute; inset: 0; display: flex; align-items: center;
   padding: 0 5.5%; isolation: isolate; background: var(--sky, var(--wash));
-  border-radius: 36px; overflow: hidden;
+  border-radius: var(--story-radius); overflow: hidden;
+  clip-path: inset(0 round var(--story-radius));
 }
 .story-body { width: 56%; }
 .story { will-change: transform, opacity; }
@@ -391,7 +393,7 @@ main:has(.feed) { max-width: none; padding: 0; }
   .dial small { font-size:10px; margin-top:0; }
   .intro h1 { font-size:14px; padding:0 12px; }
   .top-nav a { padding-inline:6px; font-size:13px; }
-  .story { border-radius:24px; }
+  .story { --story-radius: 24px; }
 }
 @media (max-width:680px) {
   .feed { --height: clamp(476px, calc(var(--room)*.74), 660px);  }
